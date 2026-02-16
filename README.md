@@ -18,6 +18,9 @@ A local-first gallery and workflow runner for ComfyUI outputs.
 - Track jobs with live status/progress and attach outputs back into the gallery.
 - Expose workflows through HTTP trigger and MCP tools for AI agents.
 
+
+https://github.com/user-attachments/assets/2c972fed-431e-44f6-a219-5bce8feea43d
+
 <p>
   <img src="screenshots/screenshot1.png" alt="Gallery view" width="49%" />
   <img src="screenshots/screenshot2.png" alt="Workflow view" width="49%" />
