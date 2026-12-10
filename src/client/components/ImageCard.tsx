@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo } from 'react';
-import { Heart, EyeOff, Eye, Star, Check } from 'lucide-react';
+import { Heart, EyeOff, Eye, Star, Check, Play } from 'lucide-react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, SyntheticEvent } from 'react';
 import type { ImageItem, TileFit } from '../types';
 
@@ -16,7 +16,7 @@ type ImageCardProps = {
   onSelectImage: (id: string, options?: { shiftKey?: boolean }) => void;
   onToggleFavorite: (image: ImageItem) => void;
   onToggleHidden: (image: ImageItem) => void;
-  onImageLoad: (id: string, element: HTMLImageElement) => void;
+  onImageLoad: (id: string, width: number, height: number) => void;
 };
 
 function ImageCard({
@@ -85,10 +85,14 @@ function ImageCard({
 
   const handleImageLoad = useCallback(
     (event: SyntheticEvent<HTMLImageElement>) => {
-      onImageLoad(image.id, event.currentTarget);
+      const target = event.currentTarget;
+      onImageLoad(image.id, target.naturalWidth, target.naturalHeight);
     },
     [image.id, onImageLoad]
   );
+
+  const isVideo = image.mediaType === 'video';
+  const fitClass = tileFit === 'contain' ? 'object-contain' : 'object-cover';
 
   return (
     <article
@@ -104,25 +108,52 @@ function ImageCard({
       onKeyDown={handleCardKeyDown}
       style={style}
     >
-      <img
-        src={image.thumbUrl || image.url}
-        alt={image.name}
-        data-loaded="false"
-        loading="lazy"
-        decoding="async"
-        className={`h-full w-full ${tileFit === 'contain' ? 'object-contain' : 'object-cover'}`}
-        onLoad={(event) => {
-          event.currentTarget.dataset.loaded = 'true';
-          handleImageLoad(event);
-        }}
-        onError={(event) => {
-          if (!image.thumbUrl) return;
-          const target = event.currentTarget;
-          target.dataset.loaded = 'true';
-          target.onerror = null;
-          target.src = image.url;
-        }}
-      />
+      {isVideo && !image.thumbUrl ? (
+        // No server thumbnail (ffmpeg missing): let the browser show the first frame.
+        <video
+          src={`${image.url}#t=0.1`}
+          data-loaded="false"
+          preload="metadata"
+          muted
+          playsInline
+          className={`pointer-events-none h-full w-full ${fitClass}`}
+          onLoadedMetadata={(event) => {
+            const target = event.currentTarget;
+            target.dataset.loaded = 'true';
+            onImageLoad(image.id, target.videoWidth, target.videoHeight);
+          }}
+        />
+      ) : (
+        <img
+          src={image.thumbUrl || image.url}
+          alt={image.name}
+          data-loaded="false"
+          loading="lazy"
+          decoding="async"
+          className={`h-full w-full ${fitClass}`}
+          onLoad={(event) => {
+            event.currentTarget.dataset.loaded = 'true';
+            handleImageLoad(event);
+          }}
+          onError={(event) => {
+            if (!image.thumbUrl || isVideo) return;
+            const target = event.currentTarget;
+            target.dataset.loaded = 'true';
+            target.onerror = null;
+            target.src = image.url;
+          }}
+        />
+      )}
+
+      {isVideo && (
+        <div
+          className="pointer-events-none absolute bottom-1.5 right-1.5 flex items-center rounded-full bg-black/60 p-1 text-white"
+          aria-label="Video"
+          title="Video"
+        >
+          <Play className="h-3 w-3 fill-current" />
+        </div>
+      )}
 
       {/* Overlay - appears on hover */}
       <div className="absolute inset-0 flex flex-col justify-between bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 transition-opacity group-hover:opacity-100">

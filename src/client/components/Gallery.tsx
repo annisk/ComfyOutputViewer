@@ -117,9 +117,9 @@ const Gallery = React.memo(
       [ref]
     );
 
-    const handleImageLoad = useCallback((id: string, element: HTMLImageElement) => {
-      if (!element.naturalWidth || !element.naturalHeight) return;
-      const nextRatio = Number((element.naturalWidth / element.naturalHeight).toFixed(3));
+    const handleImageLoad = useCallback((id: string, width: number, height: number) => {
+      if (!width || !height) return;
+      const nextRatio = Number((width / height).toFixed(3));
       setRatios((prev) => {
         if (prev[id] === nextRatio) return prev;
         return { ...prev, [id]: nextRatio };

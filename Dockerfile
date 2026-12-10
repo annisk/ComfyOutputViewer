@@ -23,6 +23,16 @@ RUN npm ci --omit=dev && npm cache clean --force
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime
 WORKDIR /app
 
+# ffmpeg/ffprobe make video thumbnails and read prompts embedded in videos.
+# Build with --build-arg INSTALL_FFMPEG=false for a smaller image; videos still
+# list and play, using the browser's first frame as the thumbnail.
+ARG INSTALL_FFMPEG=true
+RUN if [ "$INSTALL_FFMPEG" = "true" ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends ffmpeg \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+
 ENV NODE_ENV=production \
     SERVER_PORT=8008 \
     COMFY_OUTPUT_DIR=/comfy/output \

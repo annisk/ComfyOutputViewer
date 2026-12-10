@@ -3,6 +3,8 @@ export type ImageItem = {
   name: string;
   url: string;
   thumbUrl?: string;
+  /** 'video' for mp4/webm/mov/m4v/mkv files; images may omit it. */
+  mediaType?: 'image' | 'video';
   favorite: boolean;
   hidden: boolean;
   rating: number;

@@ -31,7 +31,7 @@ describe('createImageService', () => {
     tempRoots.length = 0;
   });
 
-  async function makeService({ isHashBlacklisted = () => false, hasBlacklist = false } = {}) {
+  async function makeService({ isHashBlacklisted = () => false, hasBlacklist = false, extractVideoFrame = null } = {}) {
     const root = await createTempDir('cov-image-service-');
     tempRoots.push(root);
     const sourceDir = path.join(root, 'source');
@@ -69,6 +69,8 @@ describe('createImageService', () => {
       createReadStream,
       existsSync,
       imageExtensions: new Set(['.png', '.jpg', '.jpeg', '.webp']),
+      videoExtensions: new Set(['.mp4', '.webm']),
+      extractVideoFrame,
       dataDir,
       sourceDir,
       thumbDir,
@@ -209,5 +211,51 @@ describe('createImageService', () => {
       tagsByPath: new Map()
     });
     expect(listed.images).toHaveLength(0);
+  });
+
+  it('lists videos alongside images with a media type', async () => {
+    const { service, sourceDir } = await makeService();
+    await writeImage(path.join(sourceDir, 'still.png'));
+    await fs.writeFile(path.join(sourceDir, 'clip.mp4'), Buffer.from('not really a video'));
+    await fs.writeFile(path.join(sourceDir, 'notes.txt'), 'ignored');
+
+    const result = await service.listImages(sourceDir, {
+      favorites: new Map(),
+      hidden: new Map(),
+      ratings: new Map(),
+      tagsByPath: new Map()
+    });
+    const byId = Object.fromEntries(result.images.map((item) => [item.id, item]));
+    expect(Object.keys(byId).sort()).toEqual(['clip.mp4', 'still.png']);
+    expect(byId['clip.mp4'].mediaType).toBe('video');
+    expect(byId['clip.mp4'].url).toBe('/images/clip.mp4');
+    expect(byId['still.png'].mediaType).toBe('image');
+  });
+
+  it('builds video thumbnails from an extracted frame and survives unreadable videos', async () => {
+    const extractVideoFrame = vi.fn(async (filePath) => {
+      if (filePath.endsWith('broken.mp4')) throw new Error('ffmpeg could not read a frame');
+      return PNG_1X1;
+    });
+    const { service, sourceDir, thumbDir } = await makeService({ extractVideoFrame });
+    await fs.writeFile(path.join(sourceDir, 'good.mp4'), Buffer.from('video bytes'));
+    await fs.writeFile(path.join(sourceDir, 'broken.mp4'), Buffer.from('bad bytes'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = await service.syncSourceToData();
+
+    expect(result.scanned).toBe(2);
+    expect(extractVideoFrame).toHaveBeenCalledTimes(2);
+    expect(existsSync(path.join(thumbDir, 'good.mp4.jpg'))).toBe(true);
+    expect(existsSync(path.join(thumbDir, 'broken.mp4.jpg'))).toBe(false);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('skips video thumbnails when no frame extractor is available', async () => {
+    const { service, sourceDir, thumbDir } = await makeService();
+    await fs.writeFile(path.join(sourceDir, 'clip.webm'), Buffer.from('video bytes'));
+    const result = await service.syncSourceToData();
+    expect(result.scanned).toBe(1);
+    expect(existsSync(path.join(thumbDir, 'clip.webm.jpg'))).toBe(false);
   });
 });

@@ -44,7 +44,7 @@ https://github.com/user-attachments/assets/2c972fed-431e-44f6-a219-5bce8feea43d
 
 ### Gallery
 
-- Reads images directly from the ComfyUI output folder, which is never written to; app data (thumbnails, SQLite, workflows) lives in a separate data directory.
+- Reads images and videos (mp4, webm, mov, m4v, mkv) directly from the ComfyUI output folder, which is never written to; app data (thumbnails, SQLite, workflows) lives in a separate data directory.
 - Tag system with drawer navigation, single-select drawer behavior, and multi-tag filter tools.
 - Favorites, hidden state, ratings (0-5), and bulk actions.
 - Bulk auto-tag from prompt metadata with review-and-edit modal before apply.
@@ -203,6 +203,7 @@ Configure via environment variables or `.env`:
 | `SYNC_INTERVAL_MS` | `0` | Auto-sync interval in ms (`0` disables). |
 | `THUMB_MAX` | `512` | Max thumbnail dimension. |
 | `THUMB_QUALITY` | `72` | JPEG thumbnail quality (0-100). |
+| `FFMPEG_PATH` / `FFPROBE_PATH` | `ffmpeg` / `ffprobe` | Used for video thumbnails and reading prompts embedded in videos. Optional: without them videos still play, with a browser-generated preview. |
 | `MAX_INPUT_UPLOAD_BYTES` | `52428800` | Max workflow image upload payload size. |
 | `QUEUE_REMAINING_OVERRIDE_TTL_MS` | `10000` | Queue override cache TTL. |
 | `MOCK_DEV_ROOT` | `.mock-dev` | Seed root used by `npm run mock:seed`. |

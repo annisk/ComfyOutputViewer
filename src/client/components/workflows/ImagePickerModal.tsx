@@ -11,6 +11,7 @@ type ImagePickerItem = {
   name: string;
   createdMs?: number;
   mtimeMs?: number;
+  mediaType?: 'image' | 'video';
 };
 
 type ImagePickerModalProps = {
@@ -31,7 +32,8 @@ export default function ImagePickerModal({ onSelect, onClose }: ImagePickerModal
         setLoading(true);
         const response = await api<{ images: ImagePickerItem[] }>('/api/images');
         if (cancelled) return;
-        const sorted = response.images.slice().sort((a, b) => {
+        // Workflow image inputs take images only.
+        const sorted = response.images.filter((item) => item.mediaType !== 'video').sort((a, b) => {
           const aTime = Number.isFinite(a.createdMs) && a.createdMs ? a.createdMs : a.mtimeMs || 0;
           const bTime = Number.isFinite(b.createdMs) && b.createdMs ? b.createdMs : b.mtimeMs || 0;
           return bTime - aTime;

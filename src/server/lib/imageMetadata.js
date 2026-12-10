@@ -1,10 +1,18 @@
 import { open, stat } from 'node:fs/promises';
+import path from 'node:path';
 import { inflateSync } from 'node:zlib';
+import { probeVideo } from './ffmpeg.js';
 
 // Reads generation metadata embedded in image files and summarizes it:
 // - ComfyUI PNGs: `prompt` (API graph) and `workflow` (UI graph) text chunks.
 // - ComfyUI WebP/JPEG: EXIF strings of the form `prompt:{...}` / `workflow:{...}`.
 // - A1111/Forge PNGs: the `parameters` text chunk.
+// - Videos: ComfyUI SaveVideo/SaveWEBM `prompt`/`workflow` tags and the
+//   VideoHelperSuite `comment` tag ({"prompt": "...", "workflow": {...}}),
+//   read with ffprobe, or by scanning the file's head and tail without it.
+
+export const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.mkv']);
+const VIDEO_SCAN_BYTES = 16 * 1024 * 1024;
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MAX_TEXT_CHUNK_BYTES = 32 * 1024 * 1024;
@@ -103,7 +111,12 @@ export function findLabeledJson(buffer, label) {
   const marker = Buffer.from(`${label}:{`, 'latin1');
   const start = buffer.indexOf(marker);
   if (start < 0) return null;
-  const jsonStart = start + marker.length - 1;
+  return extractBalancedJson(buffer, start + marker.length - 1);
+}
+
+// Returns the balanced JSON object text starting at `jsonStart` (a `{`).
+export function extractBalancedJson(buffer, jsonStart) {
+  if (buffer[jsonStart] !== 0x7b) return null;
   let depth = 0;
   let inString = false;
   let escaped = false;
@@ -490,8 +503,140 @@ export function parseA1111Parameters(text) {
 // Public entry point
 // ---------------------------------------------------------------------------
 
-export async function readImageMetadata(filePath) {
+// ---------------------------------------------------------------------------
+// Videos
+// ---------------------------------------------------------------------------
+
+function parseMaybeJson(value) {
+  if (value && typeof value === 'object') return value;
+  return parseJsonObject(value);
+}
+
+function getTag(tags, name) {
+  if (!tags) return undefined;
+  const key = Object.keys(tags).find((entry) => entry.toLowerCase() === name);
+  return key === undefined ? undefined : tags[key];
+}
+
+// Pulls prompt/workflow out of container tags (any case), including the
+// VideoHelperSuite comment tag that wraps both in one JSON object.
+export function extractVideoPromptFromTags(tags) {
+  let prompt = parseMaybeJson(getTag(tags, 'prompt'));
+  let workflow = parseMaybeJson(getTag(tags, 'workflow'));
+  const comment = parseJsonObject(getTag(tags, 'comment'));
+  if (comment) {
+    prompt = prompt ?? parseMaybeJson(comment.prompt);
+    workflow = workflow ?? parseMaybeJson(comment.workflow);
+  }
+  return { prompt, workflow };
+}
+
+// Fallback without ffprobe: VHS comment JSON and Matroska PROMPT/WORKFLOW tags
+// are stored as plain text, usually near the start or end of the file.
+export function scanVideoBuffer(buffer) {
+  let prompt = null;
+  let workflow = null;
+  const vhsMarker = Buffer.from('{"prompt": ', 'latin1');
+  for (let index = buffer.indexOf(vhsMarker); index >= 0 && !prompt; index = buffer.indexOf(vhsMarker, index + 1)) {
+    const extracted = extractVideoPromptFromTags({ comment: extractBalancedJson(buffer, index) });
+    if (extracted.prompt) ({ prompt, workflow } = extracted);
+  }
+  const tagValue = (name) => {
+    for (const label of [name.toUpperCase(), name]) {
+      const marker = Buffer.from(label, 'latin1');
+      for (let index = buffer.indexOf(marker); index >= 0; index = buffer.indexOf(marker, index + 1)) {
+        const brace = buffer.indexOf(0x7b, index + marker.length);
+        if (brace < 0 || brace - index - marker.length > 12) continue;
+        const parsed = parseJsonObject(extractBalancedJson(buffer, brace));
+        if (parsed) return parsed;
+      }
+    }
+    return null;
+  };
+  prompt = prompt ?? tagValue('prompt');
+  workflow = workflow ?? tagValue('workflow');
+  return { prompt, workflow };
+}
+
+async function readHeadAndTail(filePath, fileSize) {
+  const handle = await open(filePath, 'r');
+  try {
+    if (fileSize <= VIDEO_SCAN_BYTES * 2) {
+      const buffer = Buffer.alloc(fileSize);
+      await handle.read(buffer, 0, fileSize, 0);
+      return buffer;
+    }
+    const head = Buffer.alloc(VIDEO_SCAN_BYTES);
+    const tail = Buffer.alloc(VIDEO_SCAN_BYTES);
+    await handle.read(head, 0, VIDEO_SCAN_BYTES, 0);
+    await handle.read(tail, 0, VIDEO_SCAN_BYTES, fileSize - VIDEO_SCAN_BYTES);
+    return Buffer.concat([head, Buffer.from([0]), tail]);
+  } finally {
+    await handle.close();
+  }
+}
+
+function parseFrameRate(value) {
+  if (typeof value !== 'string') return null;
+  const [num, den] = value.split('/').map(Number);
+  if (!Number.isFinite(num) || !num) return null;
+  const rate = den ? num / den : num;
+  return Number.isFinite(rate) ? Number(rate.toFixed(3)) : null;
+}
+
+export async function readVideoMetadata(filePath, fileStat, { probe = probeVideo } = {}) {
+  let probed = null;
+  try {
+    probed = await probe(filePath);
+  } catch (err) {
+    console.warn(`ffprobe failed for ${filePath}:`, err instanceof Error ? err.message : err);
+  }
+
+  let prompt = null;
+  let workflow = null;
+  let width = null;
+  let height = null;
+  let duration = null;
+  let frameRate = null;
+  let format = path.extname(filePath).slice(1).toLowerCase() || null;
+
+  if (probed) {
+    const videoStream = (probed.streams ?? []).find((stream) => stream.codec_type === 'video');
+    width = numberOrNull(videoStream?.width);
+    height = numberOrNull(videoStream?.height);
+    frameRate = parseFrameRate(videoStream?.avg_frame_rate) ?? parseFrameRate(videoStream?.r_frame_rate);
+    duration = numberOrNull(probed.format?.duration) ?? numberOrNull(videoStream?.duration);
+    const tags = { ...(videoStream?.tags ?? {}), ...(probed.format?.tags ?? {}) };
+    ({ prompt, workflow } = extractVideoPromptFromTags(tags));
+  }
+  if (!prompt) {
+    const scanned = scanVideoBuffer(await readHeadAndTail(filePath, fileStat.size));
+    prompt = scanned.prompt;
+    workflow = workflow ?? scanned.workflow;
+  }
+
+  return {
+    mediaType: 'video',
+    source: prompt ? 'comfyui' : null,
+    format,
+    width,
+    height,
+    duration,
+    frameRate,
+    fileSize: fileStat.size,
+    modifiedAt: fileStat.mtimeMs,
+    hasWorkflow: Boolean(workflow),
+    summary: prompt ? summarizeComfyPrompt(prompt) : null,
+    prompt,
+    parameters: null
+  };
+}
+
+export async function readImageMetadata(filePath, options = {}) {
   const fileStat = await stat(filePath);
+  if (VIDEO_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
+    return readVideoMetadata(filePath, fileStat, options);
+  }
   const chunks = await readEmbeddedChunks(filePath, fileStat.size);
   const prompt = parseJsonObject(chunks.promptText);
   const workflow = parseJsonObject(chunks.workflowText);
@@ -507,6 +652,7 @@ export async function readImageMetadata(filePath) {
   }
 
   return {
+    mediaType: 'image',
     source,
     format: chunks.format,
     width: chunks.width,

@@ -361,11 +361,21 @@ export default function AutoTagModal({
                   >
                     {/* Thumbnail */}
                     <div className="shrink-0">
-                      <img
-                        src={entry.image.thumbUrl || entry.image.url}
-                        alt={entry.image.name}
-                        className="h-20 w-20 rounded-md object-contain bg-black/20"
-                      />
+                      {entry.image.mediaType === 'video' && !entry.image.thumbUrl ? (
+                        <video
+                          src={`${entry.image.url}#t=0.1`}
+                          preload="metadata"
+                          muted
+                          playsInline
+                          className="h-20 w-20 rounded-md object-contain bg-black/20"
+                        />
+                      ) : (
+                        <img
+                          src={entry.image.thumbUrl || entry.image.url}
+                          alt={entry.image.name}
+                          className="h-20 w-20 rounded-md object-contain bg-black/20"
+                        />
+                      )}
                       <div className="mt-1 max-w-[80px] truncate text-[10px] text-muted-foreground" title={entry.image.name}>
                         {entry.image.name}
                       </div>

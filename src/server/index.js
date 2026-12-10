@@ -14,7 +14,8 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createDatabase } from './db/createDatabase.js';
 import { createMetadataRepository } from './db/createMetadataRepository.js';
 import { createImageService } from './services/createImageService.js';
-import { readImageMetadata } from './lib/imageMetadata.js';
+import { readImageMetadata, VIDEO_EXTENSIONS } from './lib/imageMetadata.js';
+import { extractVideoFrame } from './lib/ffmpeg.js';
 import { createComfyRuntimeService } from './services/createComfyRuntimeService.js';
 import { createQueueService } from './services/createQueueService.js';
 import { createWorkflowExecutionService } from './services/createWorkflowExecutionService.js';
@@ -118,6 +119,8 @@ const imageService = createImageService({
   createReadStream,
   existsSync,
   imageExtensions: IMAGE_EXTENSIONS,
+  videoExtensions: VIDEO_EXTENSIONS,
+  extractVideoFrame,
   dataDir: DATA_DIR,
   sourceDir: SOURCE_DIR,
   thumbDir: THUMB_DIR,

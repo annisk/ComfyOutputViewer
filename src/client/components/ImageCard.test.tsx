@@ -67,4 +67,45 @@ describe('ImageCard', () => {
 
     expect(img?.getAttribute('src')).toContain('/images/full.png');
   });
+
+  it('marks videos and shows their server thumbnail', () => {
+    const { container } = render(
+      <ImageCard
+        image={{ ...image, id: 'clip.mp4', name: 'clip.mp4', url: '/images/clip.mp4', thumbUrl: '/images/.thumbs/clip.mp4.jpg', mediaType: 'video' }}
+        tileSize={180}
+        tileFit="cover"
+        selected={false}
+        multiSelect={false}
+        onSelectImage={vi.fn()}
+        onToggleFavorite={vi.fn()}
+        onToggleHidden={vi.fn()}
+        onImageLoad={vi.fn()}
+      />
+    );
+    const img = container.querySelector('img');
+    expect(img?.getAttribute('src')).toBe('/images/.thumbs/clip.mp4.jpg');
+    expect(screen.getByLabelText('Video')).toBeInTheDocument();
+
+    // A failed video thumbnail must not fall back to loading the video as an <img>.
+    fireEvent.error(img as HTMLImageElement);
+    expect(img?.getAttribute('src')).toBe('/images/.thumbs/clip.mp4.jpg');
+  });
+
+  it('uses a video element as the preview when a video has no thumbnail', () => {
+    const { container } = render(
+      <ImageCard
+        image={{ ...image, id: 'clip.webm', name: 'clip.webm', url: '/images/clip.webm', thumbUrl: undefined, mediaType: 'video' }}
+        tileSize={180}
+        tileFit="cover"
+        selected={false}
+        multiSelect={false}
+        onSelectImage={vi.fn()}
+        onToggleFavorite={vi.fn()}
+        onToggleHidden={vi.fn()}
+        onImageLoad={vi.fn()}
+      />
+    );
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('video')?.getAttribute('src')).toBe('/images/clip.webm#t=0.1');
+  });
 });

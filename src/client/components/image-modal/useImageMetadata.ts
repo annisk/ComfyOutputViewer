@@ -31,10 +31,14 @@ export type ImageMetadataSummary = {
 };
 
 export type ImageMetadata = {
+  mediaType?: 'image' | 'video';
   source: 'comfyui' | 'a1111' | null;
   format: string | null;
   width: number | null;
   height: number | null;
+  /** Videos only: length in seconds and frames per second. */
+  duration?: number | null;
+  frameRate?: number | null;
   fileSize: number;
   modifiedAt: number;
   hasWorkflow: boolean;

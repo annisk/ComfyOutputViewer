@@ -3,6 +3,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # Set to "false" to skip ffmpeg (smaller image, no server-side video thumbnails).
+        INSTALL_FFMPEG: ${INSTALL_FFMPEG:-true}
     image: comfy-output-viewer:latest
     container_name: comfy-output-viewer
     restart: unless-stopped
@@ -20,7 +23,7 @@ services:
       THUMB_MAX: ${THUMB_MAX:-512}
       THUMB_QUALITY: ${THUMB_QUALITY:-72}
     volumes:
-      # ComfyUI output folder. The app reads images straight from here and never
+      # ComfyUI output folder. The app reads images and videos straight from here and never
       # writes to it; `:ro` makes the mount read-only as an extra safeguard.
       - ${COMFY_OUTPUT_DIR:-/var/lib/comfyui/output}:/comfy/output:ro
       # App data: thumbnails, SQLite DB, workflows, uploaded inputs (no image copies).

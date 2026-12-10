@@ -74,6 +74,11 @@ export default function SlideshowView({ images, settings, onClose }: SlideshowVi
   const preloadIndex = useCallback((index: number) => {
     const target = orderedImages[index];
     if (!target || loadedIds.has(target.id)) return;
+    if (target.mediaType === 'video') {
+      // Videos stream on demand; don't block the slideshow on preloading them.
+      handleImageLoad(target.id);
+      return;
+    }
     const img = new Image();
     img.src = target.url;
     img.onload = () => handleImageLoad(target.id);
@@ -239,13 +244,27 @@ export default function SlideshowView({ images, settings, onClose }: SlideshowVi
             className={`flex h-full w-full items-center justify-center ${frameClass}`}
             onTransitionEnd={handleFadeTransitionEnd}
           >
-            <img
-              key={currentImage.id}
-              className="max-h-full max-w-full object-contain"
-              src={currentImage.url}
-              alt={currentImage.name}
-              onLoad={() => handleImageLoad(currentImage.id)}
-            />
+            {currentImage.mediaType === 'video' ? (
+              <video
+                key={currentImage.id}
+                className="max-h-full max-w-full object-contain"
+                src={currentImage.url}
+                autoPlay
+                muted
+                loop
+                playsInline
+                onLoadedData={() => handleImageLoad(currentImage.id)}
+                onError={() => handleImageLoad(currentImage.id)}
+              />
+            ) : (
+              <img
+                key={currentImage.id}
+                className="max-h-full max-w-full object-contain"
+                src={currentImage.url}
+                alt={currentImage.name}
+                onLoad={() => handleImageLoad(currentImage.id)}
+              />
+            )}
           </div>
         )}
       </div>

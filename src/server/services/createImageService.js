@@ -5,6 +5,8 @@ export function createImageService({
   createReadStream,
   existsSync,
   imageExtensions,
+  videoExtensions = new Set(),
+  extractVideoFrame = null,
   dataDir,
   sourceDir,
   thumbDir,
@@ -24,6 +26,20 @@ export function createImageService({
   function isImageFile(fileName) {
     const ext = path.extname(fileName).toLowerCase();
     return imageExtensions.has(ext);
+  }
+
+  function isVideoFile(fileName) {
+    const ext = path.extname(fileName).toLowerCase();
+    return videoExtensions.has(ext);
+  }
+
+  // Anything shown in the library: images and videos.
+  function isMediaFile(fileName) {
+    return isImageFile(fileName) || isVideoFile(fileName);
+  }
+
+  function getMediaType(fileName) {
+    return isVideoFile(fileName) ? 'video' : 'image';
   }
 
   function resolveImageExtension(originalName, contentType) {
@@ -109,7 +125,7 @@ export function createImageService({
       if (entry.isDirectory()) {
         const nextRel = relDir ? `${relDir}/${entry.name}` : entry.name;
         await walkDir(entryPath, nextRel, images, metadata, removed);
-      } else if (entry.isFile() && isImageFile(entry.name)) {
+      } else if (entry.isFile() && isMediaFile(entry.name)) {
         const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
         const thumbUrl = getThumbUrl(relPath);
         const stats = await fs.stat(entryPath);
@@ -122,6 +138,7 @@ export function createImageService({
         images.push({
           id: relPath,
           name: entry.name,
+          mediaType: getMediaType(entry.name),
           url: `/images/${encodeURI(relPath)}`,
           thumbUrl,
           favorite: metadata.favorites.has(relPath),
@@ -155,6 +172,7 @@ export function createImageService({
     return {
       id: relPath,
       name: path.basename(relPath),
+      mediaType: getMediaType(relPath),
       url: `/images/${encodeURI(relPath)}`,
       thumbUrl: getThumbUrl(relPath),
       favorite: metadata.favorites.has(relPath),
@@ -279,7 +297,7 @@ export function createImageService({
       if (entry.isDirectory()) {
         if (entry.name === '.thumbs') continue;
         await forEachSourceImage(entryPath, relPath, visit);
-      } else if (entry.isFile() && isImageFile(entry.name)) {
+      } else if (entry.isFile() && isMediaFile(entry.name)) {
         await visit(entryPath, relPath);
       }
     }
@@ -298,7 +316,12 @@ export function createImageService({
       result.scanned += 1;
       const stats = await fs.stat(filePath);
       if (isRemovedPath(removed, relPath, stats)) return;
-      await ensureThumbnail(filePath, relPath, stats, result);
+      try {
+        await ensureThumbnail(filePath, relPath, stats, result);
+      } catch (err) {
+        // One unreadable file should not stop the whole scan.
+        console.warn(`Failed to create thumbnail for ${relPath}:`, err instanceof Error ? err.message : err);
+      }
     });
     return result;
   }
@@ -330,7 +353,14 @@ export function createImageService({
     if (!shouldGenerate) return;
     const sharp = await getSharp();
     if (!sharp) return;
-    await sharp(targetPath)
+    let input = targetPath;
+    if (isVideoFile(targetPath)) {
+      // Videos: thumbnail from the first frame (needs ffmpeg; skipped without it).
+      if (!extractVideoFrame) return;
+      input = await extractVideoFrame(targetPath);
+      if (!input) return;
+    }
+    await sharp(input)
       .rotate()
       .resize({
         width: thumbMax,
@@ -353,6 +383,7 @@ export function createImageService({
     resolveDataPath,
     resolveSourcePath,
     resolveImagePath,
+    isVideoFile,
     removeFileIfExists,
     hashFile,
     deleteImageByPath,

@@ -4,7 +4,9 @@ import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  extractVideoPromptFromTags,
   findLabeledJson,
+  scanVideoBuffer,
   parseA1111Parameters,
   readImageMetadata,
   readPngInfo,
@@ -238,5 +240,99 @@ describe('file readers', () => {
     expect(metadata.source).toBe('comfyui');
     expect(metadata.hasWorkflow).toBe(true);
     expect(metadata.summary.samplers[0].seed).toBe(42);
+  });
+});
+
+describe('video metadata', () => {
+  const tempRoots = [];
+
+  afterEach(async () => {
+    await Promise.all(tempRoots.map((dir) => fs.rm(dir, { recursive: true, force: true })));
+    tempRoots.length = 0;
+  });
+
+  async function writeTemp(name, data) {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cov-video-'));
+    tempRoots.push(root);
+    const filePath = path.join(root, name);
+    await fs.writeFile(filePath, data);
+    return filePath;
+  }
+
+  it('reads core SaveVideo prompt/workflow tags in any case', () => {
+    const { prompt, workflow } = extractVideoPromptFromTags({
+      PROMPT: JSON.stringify(SDXL_GRAPH),
+      workflow: '{"nodes":[]}'
+    });
+    expect(prompt['3'].class_type).toBe('KSampler');
+    expect(workflow).toEqual({ nodes: [] });
+  });
+
+  it('unwraps the VideoHelperSuite comment tag', () => {
+    const comment = JSON.stringify({ prompt: JSON.stringify(SDXL_GRAPH), workflow: { nodes: [1] } });
+    const { prompt, workflow } = extractVideoPromptFromTags({ comment });
+    expect(prompt['6'].inputs.text).toBe('a cat in space');
+    expect(workflow).toEqual({ nodes: [1] });
+  });
+
+  it('finds VHS comments and Matroska tags by scanning raw bytes', () => {
+    const vhs = Buffer.concat([
+      Buffer.from('....ftypisom....moov..udta..\xa9cmt..data....'),
+      Buffer.from(JSON.stringify({ prompt: JSON.stringify(SDXL_GRAPH), workflow: { nodes: [] } }).replace('{"prompt":', '{"prompt": ')),
+      Buffer.from('....')
+    ]);
+    expect(scanVideoBuffer(vhs).prompt['3'].inputs.seed).toBe(42);
+
+    const matroska = Buffer.concat([
+      Buffer.from([0x45, 0xa3, 0x86]),
+      Buffer.from('PROMPT'),
+      Buffer.from([0x44, 0x87, 0x40, 0x10]),
+      Buffer.from(JSON.stringify(SDXL_GRAPH)),
+      Buffer.from([0])
+    ]);
+    expect(scanVideoBuffer(matroska).prompt['7'].inputs.text).toBe('blurry');
+  });
+
+  it('combines ffprobe stream info with embedded prompt data', async () => {
+    const filePath = await writeTemp('clip.mp4', Buffer.from('fake video'));
+    const probe = async () => ({
+      streams: [
+        { codec_type: 'audio' },
+        { codec_type: 'video', width: 832, height: 480, avg_frame_rate: '16/1' }
+      ],
+      format: {
+        duration: '5.062500',
+        tags: { comment: JSON.stringify({ prompt: JSON.stringify(SDXL_GRAPH), workflow: {} }) }
+      }
+    });
+    const metadata = await readImageMetadata(filePath, { probe });
+    expect(metadata).toMatchObject({
+      mediaType: 'video',
+      source: 'comfyui',
+      format: 'mp4',
+      width: 832,
+      height: 480,
+      frameRate: 16,
+      duration: 5.0625,
+      hasWorkflow: true
+    });
+    expect(metadata.summary.positive).toEqual(['a cat in space']);
+  });
+
+  it('falls back to scanning when ffprobe is unavailable', async () => {
+    const filePath = await writeTemp(
+      'clip.webm',
+      Buffer.concat([Buffer.from('xxPROMPT'), Buffer.from([0x44, 0x87]), Buffer.from(JSON.stringify(SDXL_GRAPH))])
+    );
+    const metadata = await readImageMetadata(filePath, { probe: async () => null });
+    expect(metadata.mediaType).toBe('video');
+    expect(metadata.width).toBeNull();
+    expect(metadata.summary.samplers[0].steps).toBe(30);
+
+    const bare = await readImageMetadata(await writeTemp('bare.mp4', Buffer.from('nothing here')), {
+      probe: async () => null
+    });
+    expect(bare.source).toBeNull();
+    expect(bare.summary).toBeNull();
   });
 });

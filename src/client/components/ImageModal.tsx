@@ -93,6 +93,8 @@ export default function ImageModal({
   const [swipeIncoming, setSwipeIncoming] = useState(false);
   const [minScale, setMinScale] = useState(DEFAULT_MIN_SCALE);
   const imageRef = useRef<HTMLImageElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const isVideo = image.mediaType === 'video';
   const debugRafRef = useRef(0);
   const [debugInfo, setDebugInfo] = useState<null | Record<string, string>>(null);
   const lastStateRef = useRef<{ scale: number; positionX: number; positionY: number } | null>(null);
@@ -296,6 +298,20 @@ export default function ImageModal({
 
       const { key, shiftKey } = event;
 
+      // Videos: space plays/pauses; zoom and pan don't apply.
+      if (isVideo) {
+        if (key === ' ') {
+          event.preventDefault();
+          const video = videoRef.current;
+          if (video) {
+            if (video.paused) void video.play();
+            else video.pause();
+          }
+          return;
+        }
+        if (key === '+' || key === '=' || key === '-' || shiftKey) return;
+      }
+
       // Zoom shortcuts — checked before shift block because + requires Shift on US keyboards
       if (key === '+' || key === '=') {
         event.preventDefault();
@@ -357,7 +373,7 @@ export default function ImageModal({
 
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isDesktop, modalTool, image.rating, onPrev, onNext, onToggleFavorite, onToggleTags, onToggleRating, onTogglePrompt, onClose, onRate]);
+  }, [isDesktop, isVideo, modalTool, image.rating, onPrev, onNext, onToggleFavorite, onToggleTags, onToggleRating, onTogglePrompt, onClose, onRate]);
 
   const handleAddTagValue = (value: string) => {
     const normalized = normalizeTagInput(value);
@@ -384,6 +400,8 @@ export default function ImageModal({
 
   const handleSwipeStart = (event: TouchEvent<HTMLDivElement>) => {
     if (event.touches.length !== 1) return;
+    // Touches on a video drive its own controls (scrubbing), not navigation.
+    if ((event.target as HTMLElement).tagName === 'VIDEO') return;
     const touch = event.touches[0];
     swipeStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
     swipeLastRef.current = { x: touch.clientX, y: touch.clientY };
@@ -433,6 +451,7 @@ export default function ImageModal({
     isPanningRef.current = false;
     isPinchingRef.current = false;
     setMinScale(DEFAULT_MIN_SCALE);
+    if (image.mediaType === 'video') imageRef.current = null;
     transformRef.current?.resetTransform(0);
     setSwipeIncoming(true);
     const timer = window.setTimeout(() => setSwipeIncoming(false), 200);
@@ -521,6 +540,7 @@ export default function ImageModal({
       <TransformWrapper
         key={image.id}
         ref={transformRef}
+        disabled={isVideo}
         initialScale={1}
         minScale={minScale}
         maxScale={6}
@@ -757,14 +777,29 @@ export default function ImageModal({
                 wrapperStyle={{ width: '100%', height: '100%' }}
                 contentStyle={{ width: '100%', height: '100%' }}
               >
-                <img
-                  className={`image-modal-image max-h-full max-w-full transition-opacity ${swipeIncoming ? 'opacity-0' : 'opacity-100'}`}
-                  src={image.url}
-                  alt={image.name}
-                  style={{ maxWidth: '100%', maxHeight: '100%', height: 'auto', width: 'auto' }}
-                  onLoad={handleImageLoad}
-                  ref={handleImageRef}
-                />
+                {isVideo ? (
+                  <video
+                    key={image.id}
+                    ref={videoRef}
+                    className={`image-modal-image max-h-full max-w-full transition-opacity ${swipeIncoming ? 'opacity-0' : 'opacity-100'}`}
+                    src={image.url}
+                    aria-label={image.name}
+                    controls
+                    autoPlay
+                    loop
+                    playsInline
+                    style={{ maxWidth: '100%', maxHeight: '100%', height: 'auto', width: 'auto' }}
+                  />
+                ) : (
+                  <img
+                    className={`image-modal-image max-h-full max-w-full transition-opacity ${swipeIncoming ? 'opacity-0' : 'opacity-100'}`}
+                    src={image.url}
+                    alt={image.name}
+                    style={{ maxWidth: '100%', maxHeight: '100%', height: 'auto', width: 'auto' }}
+                    onLoad={handleImageLoad}
+                    ref={handleImageRef}
+                  />
+                )}
               </TransformComponent>
             </div>
             {debugEnabled && debugInfo && (
@@ -810,7 +845,7 @@ export default function ImageModal({
             <div className="text-xs text-white/70" aria-live="polite">
               {total > 0 ? `${index + 1}/${total}` : ''}
             </div>
-            <div className="flex items-center gap-1">
+            <div className={`flex items-center gap-1 ${isVideo ? 'invisible' : ''}`} aria-hidden={isVideo || undefined}>
               <button className={toolBtnClass(false)} type="button" onClick={handleZoomOut} title="Zoom out" aria-label="Zoom out">
                 <ZoomOut className="h-4 w-4" />
               </button>

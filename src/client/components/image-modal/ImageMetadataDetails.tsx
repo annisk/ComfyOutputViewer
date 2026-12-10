@@ -84,6 +84,13 @@ function formatBytes(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatDuration(seconds: number) {
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 2 : 1)} s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60).toString().padStart(2, '0');
+  return `${minutes}:${rest}`;
+}
+
 function formatStrength(value: number | null) {
   return value === null ? null : Number(value.toFixed(3)).toString();
 }
@@ -122,6 +129,8 @@ export default function ImageMetadataDetails({ metadata, metadataLoading, metada
   const summary = metadata.summary;
   const fileRows: Array<[string, string]> = [];
   if (metadata.width && metadata.height) fileRows.push(['Dimensions', `${metadata.width} × ${metadata.height}`]);
+  if (metadata.duration) fileRows.push(['Duration', formatDuration(metadata.duration)]);
+  if (metadata.frameRate) fileRows.push(['Frame rate', `${metadata.frameRate} fps`]);
   fileRows.push(['File size', formatBytes(metadata.fileSize)]);
   if (metadata.format) fileRows.push(['Format', metadata.format.toUpperCase()]);
   fileRows.push(['Modified', new Date(metadata.modifiedAt).toLocaleString()]);
@@ -130,7 +139,9 @@ export default function ImageMetadataDetails({ metadata, metadataLoading, metada
   return (
     <div className="space-y-4">
       {!summary && (
-        <p className="text-sm text-muted-foreground">No generation metadata is embedded in this image.</p>
+        <p className="text-sm text-muted-foreground">
+          No generation metadata is embedded in this {metadata.mediaType === 'video' ? 'video' : 'image'}.
+        </p>
       )}
 
       {summary && (
