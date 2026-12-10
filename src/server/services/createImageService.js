@@ -7,6 +7,7 @@ export function createImageService({
   imageExtensions,
   videoExtensions = new Set(),
   extractVideoFrame = null,
+  hideVideoPreviews = true,
   dataDir,
   sourceDir,
   thumbDir,
@@ -40,6 +41,38 @@ export function createImageService({
 
   function getMediaType(fileName) {
     return isVideoFile(fileName) ? 'video' : 'image';
+  }
+
+  // VideoHelperSuite saves a PNG preview (prompt + workflow) next to each video
+  // with the same name, e.g. clip_00001.png beside clip_00001.mp4 (and
+  // clip_00001-audio.mp4 when audio is added). Those PNGs are hidden.
+  function stemOf(fileName) {
+    return path.basename(fileName, path.extname(fileName));
+  }
+
+  function collectVideoStems(fileNames) {
+    const stems = new Set();
+    if (!hideVideoPreviews) return stems;
+    for (const name of fileNames) {
+      if (!isVideoFile(name)) continue;
+      const stem = stemOf(name);
+      stems.add(stem);
+      if (stem.endsWith('-audio')) stems.add(stem.slice(0, -'-audio'.length));
+    }
+    return stems;
+  }
+
+  function isVideoPreview(fileName, videoStems) {
+    return path.extname(fileName).toLowerCase() === '.png' && videoStems.has(stemOf(fileName));
+  }
+
+  function hasSiblingVideo(fullPath) {
+    if (!hideVideoPreviews || path.extname(fullPath).toLowerCase() !== '.png') return false;
+    const base = path.join(path.dirname(fullPath), stemOf(fullPath));
+    for (const ext of videoExtensions) {
+      if (existsSync(`${base}${ext}`) || existsSync(`${base}-audio${ext}`)) return true;
+    }
+    return false;
   }
 
   function resolveImageExtension(originalName, contentType) {
@@ -118,6 +151,7 @@ export function createImageService({
 
   async function walkDir(currentDir, relDir, images, metadata, removed) {
     const entries = await fs.readdir(currentDir, { withFileTypes: true });
+    const videoStems = collectVideoStems(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
     for (const entry of entries) {
       if (entry.name === '.comfy_viewer.json' || entry.name === '.comfy_viewer.sqlite') continue;
       if (entry.isDirectory() && entry.name === '.thumbs') continue;
@@ -126,6 +160,7 @@ export function createImageService({
         const nextRel = relDir ? `${relDir}/${entry.name}` : entry.name;
         await walkDir(entryPath, nextRel, images, metadata, removed);
       } else if (entry.isFile() && isMediaFile(entry.name)) {
+        if (isVideoPreview(entry.name, videoStems)) continue;
         const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
         const thumbUrl = getThumbUrl(relPath);
         const stats = await fs.stat(entryPath);
@@ -161,7 +196,7 @@ export function createImageService({
 
   async function buildImageItem(relPath, metadata) {
     const fullPath = resolveImagePath(relPath);
-    if (!existsSync(fullPath)) return null;
+    if (!existsSync(fullPath) || hasSiblingVideo(fullPath)) return null;
     const stats = await fs.stat(fullPath);
     if (isRemovedPath(loadRemovedPaths(), relPath, stats)) return null;
     const createdMs = Number.isFinite(stats.birthtimeMs) && stats.birthtimeMs > 0
@@ -291,6 +326,7 @@ export function createImageService({
 
   async function forEachSourceImage(currentDir, relDir, visit) {
     const entries = await fs.readdir(currentDir, { withFileTypes: true });
+    const videoStems = collectVideoStems(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
     for (const entry of entries) {
       const entryPath = path.join(currentDir, entry.name);
       const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
@@ -298,6 +334,7 @@ export function createImageService({
         if (entry.name === '.thumbs') continue;
         await forEachSourceImage(entryPath, relPath, visit);
       } else if (entry.isFile() && isMediaFile(entry.name)) {
+        if (isVideoPreview(entry.name, videoStems)) continue;
         await visit(entryPath, relPath);
       }
     }

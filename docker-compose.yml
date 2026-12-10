@@ -22,6 +22,7 @@ services:
       SYNC_INTERVAL_MS: ${SYNC_INTERVAL_MS:-0}
       THUMB_MAX: ${THUMB_MAX:-512}
       THUMB_QUALITY: ${THUMB_QUALITY:-72}
+      HIDE_VIDEO_PREVIEWS: ${HIDE_VIDEO_PREVIEWS:-true}
     volumes:
       # ComfyUI output folder. The app reads images and videos straight from here and never
       # writes to it; `:ro` makes the mount read-only as an extra safeguard.

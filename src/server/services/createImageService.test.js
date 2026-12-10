@@ -31,7 +31,7 @@ describe('createImageService', () => {
     tempRoots.length = 0;
   });
 
-  async function makeService({ isHashBlacklisted = () => false, hasBlacklist = false, extractVideoFrame = null } = {}) {
+  async function makeService({ isHashBlacklisted = () => false, hasBlacklist = false, extractVideoFrame = null, hideVideoPreviews = true } = {}) {
     const root = await createTempDir('cov-image-service-');
     tempRoots.push(root);
     const sourceDir = path.join(root, 'source');
@@ -71,6 +71,7 @@ describe('createImageService', () => {
       imageExtensions: new Set(['.png', '.jpg', '.jpeg', '.webp']),
       videoExtensions: new Set(['.mp4', '.webm']),
       extractVideoFrame,
+      hideVideoPreviews,
       dataDir,
       sourceDir,
       thumbDir,
@@ -257,5 +258,47 @@ describe('createImageService', () => {
     const result = await service.syncSourceToData();
     expect(result.scanned).toBe(1);
     expect(existsSync(path.join(thumbDir, 'clip.webm.jpg'))).toBe(false);
+  });
+
+  it('hides VideoHelperSuite preview PNGs that sit next to a video', async () => {
+    const emptyMetadata = { favorites: new Map(), hidden: new Map(), ratings: new Map(), tagsByPath: new Map() };
+    const extractVideoFrame = vi.fn(async () => PNG_1X1);
+    const { service, sourceDir, thumbDir } = await makeService({ extractVideoFrame });
+    await fs.writeFile(path.join(sourceDir, 'clip_00001.mp4'), Buffer.from('video'));
+    await writeImage(path.join(sourceDir, 'clip_00001.png'));
+    await fs.mkdir(path.join(sourceDir, 'anim'), { recursive: true });
+    await fs.writeFile(path.join(sourceDir, 'anim', 'clip_00002-audio.webm'), Buffer.from('video'));
+    await writeImage(path.join(sourceDir, 'anim', 'clip_00002.png'));
+    // Same stem but a different folder, or a different stem: still shown.
+    await writeImage(path.join(sourceDir, 'anim', 'clip_00001.png'));
+    await writeImage(path.join(sourceDir, 'portrait.png'));
+
+    const listed = await service.listImages(sourceDir, emptyMetadata);
+    expect(listed.images.map((item) => item.id).sort()).toEqual([
+      'anim/clip_00001.png',
+      'anim/clip_00002-audio.webm',
+      'clip_00001.mp4',
+      'portrait.png'
+    ]);
+    await expect(service.buildImageItem('clip_00001.png', emptyMetadata)).resolves.toBeNull();
+    await expect(service.buildImageItem('anim/clip_00002.png', emptyMetadata)).resolves.toBeNull();
+    await expect(service.buildImageItem('portrait.png', emptyMetadata)).resolves.not.toBeNull();
+
+    const result = await service.syncSourceToData();
+    expect(result.scanned).toBe(4);
+    expect(existsSync(path.join(thumbDir, 'clip_00001.png.jpg'))).toBe(false);
+  });
+
+  it('shows preview PNGs when hiding is turned off', async () => {
+    const { service, sourceDir } = await makeService({ hideVideoPreviews: false });
+    await fs.writeFile(path.join(sourceDir, 'clip_00001.mp4'), Buffer.from('video'));
+    await writeImage(path.join(sourceDir, 'clip_00001.png'));
+    const listed = await service.listImages(sourceDir, {
+      favorites: new Map(),
+      hidden: new Map(),
+      ratings: new Map(),
+      tagsByPath: new Map()
+    });
+    expect(listed.images).toHaveLength(2);
   });
 });

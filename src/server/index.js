@@ -54,6 +54,10 @@ const LEGACY_DB_PATH = path.join(DATA_DIR, '.comfy_viewer.json');
 const DB_PATH = path.join(DATA_DIR, '.comfy_viewer.sqlite');
 const THUMB_MAX = Number(process.env.THUMB_MAX || 512);
 const THUMB_QUALITY = Number(process.env.THUMB_QUALITY || 72);
+// Hide VideoHelperSuite preview PNGs that sit next to a video of the same name.
+const HIDE_VIDEO_PREVIEWS = !['0', 'false', 'no', 'off'].includes(
+  String(process.env.HIDE_VIDEO_PREVIEWS ?? 'true').trim().toLowerCase()
+);
 const SYNC_INTERVAL_MS = Number(process.env.SYNC_INTERVAL_MS || 0);
 const RATING_MIN = 0;
 const RATING_MAX = 5;
@@ -121,6 +125,7 @@ const imageService = createImageService({
   imageExtensions: IMAGE_EXTENSIONS,
   videoExtensions: VIDEO_EXTENSIONS,
   extractVideoFrame,
+  hideVideoPreviews: HIDE_VIDEO_PREVIEWS,
   dataDir: DATA_DIR,
   sourceDir: SOURCE_DIR,
   thumbDir: THUMB_DIR,

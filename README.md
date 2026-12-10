@@ -203,6 +203,7 @@ Configure via environment variables or `.env`:
 | `SYNC_INTERVAL_MS` | `0` | Auto-sync interval in ms (`0` disables). |
 | `THUMB_MAX` | `512` | Max thumbnail dimension. |
 | `THUMB_QUALITY` | `72` | JPEG thumbnail quality (0-100). |
+| `HIDE_VIDEO_PREVIEWS` | `true` | Hide PNGs that sit next to a video with the same name (VideoHelperSuite previews, e.g. `clip_00001.png` beside `clip_00001.mp4`). Set `false` to show them. |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | `ffmpeg` / `ffprobe` | Used for video thumbnails and reading prompts embedded in videos. Optional: without them videos still play, with a browser-generated preview. |
 | `MAX_INPUT_UPLOAD_BYTES` | `52428800` | Max workflow image upload payload size. |
 | `QUEUE_REMAINING_OVERRIDE_TTL_MS` | `10000` | Queue override cache TTL. |
