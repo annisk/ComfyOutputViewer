@@ -145,7 +145,7 @@ function createBaseDeps(overrides = {}) {
     ensureOverallEntry: vi.fn(() => ({ totalNodes: 2, executedNodes: new Set(), updatedAt: Date.now() })),
     getQueueInfoForPrompt: vi.fn(() => null),
     getThumbUrl: vi.fn((imagePath) => `/images/.thumbs/${imagePath}.jpg`),
-    resolveDataPath: vi.fn((imagePath) => `/tmp/data/${imagePath}`),
+    resolveImagePath: vi.fn((imagePath) => `/tmp/source/${imagePath}`),
     isHashBlacklisted: vi.fn(() => false),
     existsSync: vi.fn(() => true),
     wsClients: new Set(),

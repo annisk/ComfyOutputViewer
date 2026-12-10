@@ -13,6 +13,7 @@ import RatingStars from './RatingStars';
 import { normalizeTagInput } from '../utils/tags';
 import ImagePromptOverlay from './image-modal/ImagePromptOverlay';
 import { useImagePromptData } from './image-modal/useImagePromptData';
+import { useImageMetadata } from './image-modal/useImageMetadata';
 
 const DEFAULT_MIN_SCALE = 0.1;
 const FIT_WIDTH_RATIO = 0.96;
@@ -63,7 +64,6 @@ export default function ImageModal({
     promptData,
     promptLoading,
     promptError,
-    promptAvailable,
     promptJson,
     promptWorkflowId,
     promptPrefillEntries
@@ -71,6 +71,7 @@ export default function ImageModal({
     imageId: image.id,
     modalTool
   });
+  const { metadata, metadataLoading, metadataError } = useImageMetadata(image.id, modalTool === 'prompt');
 
   const tagInputRef = useRef<HTMLInputElement | null>(null);
   const [shouldFocusTag, setShouldFocusTag] = useState(false);
@@ -344,6 +345,9 @@ export default function ImageModal({
         } else {
           tagInputRef.current?.focus();
         }
+      // Image info panel
+      } else if (key === 'i' || key === 'I') {
+        onTogglePrompt();
       // Rating (pressing same star again clears)
       } else if (key >= '1' && key <= '5') {
         const rating = parseInt(key, 10);
@@ -579,17 +583,15 @@ export default function ImageModal({
                 >
                   <Star className={`h-4 w-4 ${image.rating > 0 ? 'fill-current' : ''}`} />
                 </button>
-                {promptAvailable && (
-                  <button
-                    className={toolBtnClass(modalTool === 'prompt')}
-                    type="button"
-                    onClick={handleTogglePrompt}
-                    title="View prompt"
-                    aria-label="View prompt data"
-                  >
-                    <Info className="h-4 w-4" />
-                  </button>
-                )}
+                <button
+                  className={toolBtnClass(modalTool === 'prompt')}
+                  type="button"
+                  onClick={handleTogglePrompt}
+                  title="Image info (I)"
+                  aria-label="View prompt data"
+                >
+                  <Info className="h-4 w-4" />
+                </button>
                 <button
                   className={`${toolBtnClass(false)} ${image.hidden ? 'text-destructive' : ''}`}
                   type="button"
@@ -720,8 +722,12 @@ export default function ImageModal({
             </div>
           )}
 
-          {modalTool === 'prompt' && promptAvailable && (
+          {modalTool === 'prompt' && (
             <ImagePromptOverlay
+              imageName={image.name}
+              metadata={metadata}
+              metadataLoading={metadataLoading}
+              metadataError={metadataError}
               promptData={promptData}
               promptLoading={promptLoading}
               promptError={promptError}
@@ -779,6 +785,7 @@ export default function ImageModal({
                   <span>favorite</span><span className="text-white/40">F</span>
                   <span>rating</span><span className="text-white/40">1 – 5</span>
                   <span>tags</span><span className="text-white/40">T</span>
+                  <span>info</span><span className="text-white/40">I</span>
                   <span>zoom</span><span className="text-white/40">+ / −</span>
                   <span>pan</span><span className="text-white/40">⇧ + ←→↑↓ / HJKL</span>
                   <span>close</span><span className="text-white/40">Esc</span>

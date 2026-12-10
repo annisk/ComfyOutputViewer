@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createImageService } from './createImageService.js';
-import { makeRun } from '../test/helpers.js';
+import { makeGet, makeRun } from '../test/helpers.js';
 
 const PNG_1X1 = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7YxYQAAAAASUVORK5CYII=',
@@ -31,7 +31,7 @@ describe('createImageService', () => {
     tempRoots.length = 0;
   });
 
-  async function makeService({ isHashBlacklisted = () => false } = {}) {
+  async function makeService({ isHashBlacklisted = () => false, hasBlacklist = false } = {}) {
     const root = await createTempDir('cov-image-service-');
     tempRoots.push(root);
     const sourceDir = path.join(root, 'source');
@@ -44,9 +44,22 @@ describe('createImageService', () => {
     await fs.mkdir(inputsDir, { recursive: true });
 
     const addHashToBlacklist = vi.fn();
+    const removedRows = new Map();
+    const appState = new Map();
     const statements = {
       deleteTagsByPath: makeRun(),
-      deleteMeta: makeRun()
+      deleteMeta: makeRun(),
+      selectRemovedPaths: { all: vi.fn(() => [...removedRows.values()]) },
+      upsertRemovedPath: makeRun((relPath, hash, size, mtimeMs) => {
+        removedRows.set(relPath, { path: relPath, size, mtime_ms: mtimeMs });
+        return {};
+      }),
+      hasBlacklist: makeGet(() => (hasBlacklist ? { 1: 1 } : undefined)),
+      selectAppState: makeGet((key) => (appState.has(key) ? { value: appState.get(key) } : undefined)),
+      upsertAppState: makeRun((key, value) => {
+        appState.set(key, value);
+        return {};
+      })
     };
 
     const service = createImageService({
@@ -86,9 +99,9 @@ describe('createImageService', () => {
     await expect(service.findExistingInputByHash('missing')).resolves.toBeNull();
   });
 
-  it('lists images with metadata and thumbnail urls', async () => {
-    const { service, dataDir, thumbDir } = await makeService();
-    await writeImage(path.join(dataDir, 'nested', 'photo.png'));
+  it('lists images from the source folder with metadata and thumbnail urls', async () => {
+    const { service, sourceDir, thumbDir } = await makeService();
+    await writeImage(path.join(sourceDir, 'nested', 'photo.png'));
     await writeImage(path.join(thumbDir, 'nested', 'photo.png.jpg'));
 
     const metadata = {
@@ -97,11 +110,12 @@ describe('createImageService', () => {
       ratings: new Map([['nested/photo.png', 5]]),
       tagsByPath: new Map([['nested/photo.png', ['portrait']]])
     };
-    const result = await service.listImages(dataDir, metadata);
+    const result = await service.listImages(sourceDir, metadata);
 
     expect(result.images).toHaveLength(1);
     expect(result.images[0]).toMatchObject({
       id: 'nested/photo.png',
+      url: '/images/nested/photo.png',
       favorite: true,
       hidden: true,
       rating: 5,
@@ -110,35 +124,90 @@ describe('createImageService', () => {
     expect(result.images[0].thumbUrl).toBe('/images/.thumbs/nested/photo.png.jpg');
   });
 
-  it('deletes image + thumbnail and blacklists hash', async () => {
-    const { service, dataDir, thumbDir, statements, addHashToBlacklist } = await makeService();
+  it('removes an image from the library without touching the source file', async () => {
+    const { service, sourceDir, thumbDir, statements, addHashToBlacklist } = await makeService();
     const relPath = 'x/sample.png';
-    await writeImage(path.join(dataDir, relPath));
+    await writeImage(path.join(sourceDir, relPath));
     await writeImage(path.join(thumbDir, `${relPath}.jpg`));
+    const emptyMetadata = { favorites: new Map(), hidden: new Map(), ratings: new Map(), tagsByPath: new Map() };
 
     const result = await service.deleteImageByPath(relPath);
 
     expect(result).toEqual({ ok: true, deleted: 1, blacklisted: 1 });
-    expect(existsSync(path.join(dataDir, relPath))).toBe(false);
+    expect(existsSync(path.join(sourceDir, relPath))).toBe(true);
     expect(existsSync(path.join(thumbDir, `${relPath}.jpg`))).toBe(false);
     expect(addHashToBlacklist).toHaveBeenCalledTimes(1);
+    expect(statements.upsertRemovedPath.run).toHaveBeenCalledWith(
+      relPath,
+      expect.any(String),
+      PNG_1X1.length,
+      expect.any(Number),
+      expect.any(Number)
+    );
     expect(statements.deleteTagsByPath.run).toHaveBeenCalledWith(relPath);
     expect(statements.deleteMeta.run).toHaveBeenCalledWith(relPath);
+
+    const listed = await service.listImages(sourceDir, emptyMetadata);
+    expect(listed.images).toHaveLength(0);
+    await expect(service.buildImageItem(relPath, emptyMetadata)).resolves.toBeNull();
   });
 
-  it('syncs source images into data and skips blacklisted files', async () => {
-    const allowAll = await makeService();
-    await writeImage(path.join(allowAll.sourceDir, 'copied.png'));
-    const result = await allowAll.service.syncSourceToData();
-    expect(result.scanned).toBe(1);
-    expect(result.copied).toBe(1);
-    expect(existsSync(path.join(allowAll.dataDir, 'copied.png'))).toBe(true);
+  it('shows a removed path again when a different file is written under that name', async () => {
+    const { service, sourceDir } = await makeService();
+    const relPath = 'again.png';
+    await writeImage(path.join(sourceDir, relPath));
+    await service.deleteImageByPath(relPath);
+    await fs.writeFile(path.join(sourceDir, relPath), Buffer.concat([PNG_1X1, Buffer.from('changed')]));
 
-    const denyAll = await makeService({ isHashBlacklisted: () => true });
-    await writeImage(path.join(denyAll.sourceDir, 'blocked.png'));
-    const skipped = await denyAll.service.syncSourceToData();
-    expect(skipped.scanned).toBe(1);
-    expect(skipped.copied).toBe(0);
-    expect(existsSync(path.join(denyAll.dataDir, 'blocked.png'))).toBe(false);
+    const listed = await service.listImages(sourceDir, {
+      favorites: new Map(),
+      hidden: new Map(),
+      ratings: new Map(),
+      tagsByPath: new Map()
+    });
+    expect(listed.images.map((image) => image.id)).toEqual([relPath]);
+  });
+
+  it('sync scans the source without copying anything into the data dir', async () => {
+    const { service, sourceDir, dataDir } = await makeService();
+    await writeImage(path.join(sourceDir, 'a.png'));
+    await writeImage(path.join(sourceDir, 'sub', 'b.png'));
+
+    const result = await service.syncSourceToData();
+
+    expect(result.scanned).toBe(2);
+    expect(result.copied).toBe(0);
+    expect(existsSync(path.join(dataDir, 'a.png'))).toBe(false);
+    expect(existsSync(path.join(dataDir, 'sub', 'b.png'))).toBe(false);
+  });
+
+  it('hides images blacklisted by older versions once, on first sync', async () => {
+    const { service, sourceDir, statements } = await makeService({
+      isHashBlacklisted: () => true,
+      hasBlacklist: true
+    });
+    await writeImage(path.join(sourceDir, 'old-deleted.png'));
+
+    await service.syncSourceToData();
+    expect(statements.upsertRemovedPath.run).toHaveBeenCalledWith(
+      'old-deleted.png',
+      expect.any(String),
+      PNG_1X1.length,
+      expect.any(Number),
+      expect.any(Number)
+    );
+    expect(statements.upsertAppState.run).toHaveBeenCalledWith('legacy_blacklist_migrated', expect.any(String));
+
+    statements.upsertRemovedPath.run.mockClear();
+    await service.syncSourceToData();
+    expect(statements.upsertRemovedPath.run).not.toHaveBeenCalled();
+
+    const listed = await service.listImages(sourceDir, {
+      favorites: new Map(),
+      hidden: new Map(),
+      ratings: new Map(),
+      tagsByPath: new Map()
+    });
+    expect(listed.images).toHaveLength(0);
   });
 });

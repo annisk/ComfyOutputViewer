@@ -20,9 +20,10 @@ services:
       THUMB_MAX: ${THUMB_MAX:-512}
       THUMB_QUALITY: ${THUMB_QUALITY:-72}
     volumes:
-      # ComfyUI output folder (read-only source).
+      # ComfyUI output folder. The app reads images straight from here and never
+      # writes to it; `:ro` makes the mount read-only as an extra safeguard.
       - ${COMFY_OUTPUT_DIR:-/var/lib/comfyui/output}:/comfy/output:ro
-      # App-managed mirror, thumbnails, SQLite DB and workflows.
+      # App data: thumbnails, SQLite DB, workflows, uploaded inputs (no image copies).
       - ${DATA_DIR:-./data}:/data
     extra_hosts:
       # Makes host.docker.internal resolve on Linux too.

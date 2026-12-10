@@ -44,7 +44,7 @@ https://github.com/user-attachments/assets/2c972fed-431e-44f6-a219-5bce8feea43d
 
 ### Gallery
 
-- Sync from a read-only ComfyUI output source into an independent managed data directory.
+- Reads images directly from the ComfyUI output folder, which is never written to; app data (thumbnails, SQLite, workflows) lives in a separate data directory.
 - Tag system with drawer navigation, single-select drawer behavior, and multi-tag filter tools.
 - Favorites, hidden state, ratings (0-5), and bulk actions.
 - Bulk auto-tag from prompt metadata with review-and-edit modal before apply.
@@ -70,7 +70,7 @@ https://github.com/user-attachments/assets/2c972fed-431e-44f6-a219-5bce8feea43d
 - **Frontend**: React 18 + TypeScript + Vite (`src/client`)
 - **Backend**: Express + ws (`src/server`)
 - **Metadata**: SQLite via Node built-in `node:sqlite`
-- **Image pipeline**: sync/mirror, thumbnails (`sharp` when available), and blacklist-aware delete
+- **Image pipeline**: direct read-only access to the ComfyUI output folder, thumbnails (`sharp` when available), embedded generation metadata, and remove-from-library delete
 
 Key files:
 
@@ -167,7 +167,7 @@ cp .env.example .env
 
 2. Set at least:
 - `COMFY_OUTPUT_DIR` to your ComfyUI output folder.
-- `DATA_DIR` to a writable folder for mirrored data and SQLite.
+- `DATA_DIR` to a writable folder for thumbnails and SQLite.
 
 3. Start server/UI:
 
@@ -193,9 +193,9 @@ Configure via environment variables or `.env`:
 
 | Variable | Default | Description |
 |---|---|---|
-| `COMFY_OUTPUT_DIR` | `/var/lib/comfyui/output` | Source directory to scan (read-only by app design). |
+| `COMFY_OUTPUT_DIR` | `/var/lib/comfyui/output` | ComfyUI output folder. Images are read and served directly from here; the app never writes to it. |
 | `OUTPUT_DIR` | n/a | Legacy alias for `COMFY_OUTPUT_DIR`. |
-| `DATA_DIR` | `~/comfy_viewer/data` | App-managed mirror, thumbnails, sqlite db, and workflow files. |
+| `DATA_DIR` | `~/comfy_viewer/data` | Thumbnails, sqlite db, workflow files and uploaded inputs. Removing an image hides it from the library; the original file stays in `COMFY_OUTPUT_DIR`. |
 | `COMFY_API_URL` | `http://127.0.0.1:8188` | ComfyUI API base URL. |
 | `COMFY_CLIENT_ID` | auto-generated | Optional ComfyUI websocket client id override. |
 | `SERVER_PORT` | `8008` in prod / `8009` in dev | Preferred server port variable. |

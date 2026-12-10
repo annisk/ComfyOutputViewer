@@ -113,11 +113,16 @@ export function createWorkflowExecutionService({
     return null;
   }
 
-  async function fetchComfyImageBuffer(imageInfo) {
-    const api = await getComfyApiReady();
-    const blob = await api.getImage(imageInfo);
-    const arrayBuffer = await blob.arrayBuffer();
-    return Buffer.from(arrayBuffer);
+  // ComfyUI reports completion after saving, but give bind-mounted or network
+  // folders a moment to show the file before giving up.
+  async function waitForSourceFile(filePath, attempts = 5, delayMs = 400) {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (existsSync(filePath)) return filePath;
+      if (attempt < attempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+    return null;
   }
 
   function collectImageOutputs(outputs) {
@@ -184,9 +189,12 @@ export function createWorkflowExecutionService({
         ? path.join(imgInfo.subfolder, imgInfo.filename)
         : imgInfo.filename;
       if (!imagePath || existingOutputs.has(imagePath)) continue;
+      // Preview/temp images are not saved to the output folder, so they are not library images.
+      if (imgInfo.type && imgInfo.type !== 'output') continue;
+      // The source (ComfyUI output) folder is read-only for this app: outputs are
+      // recorded only once ComfyUI has written them there.
       const sourcePath = path.join(sourceDir, imagePath);
-      const dataPath = path.join(dataDir, imagePath);
-      const existingPath = existsSync(dataPath) ? dataPath : existsSync(sourcePath) ? sourcePath : null;
+      const existingPath = await waitForSourceFile(sourcePath);
 
       try {
         if (existingPath) {
@@ -207,37 +215,11 @@ export function createWorkflowExecutionService({
           }
           statements.insertJobOutput.run(jobId, imagePath, imgInfo.filename, now, outputHash);
         } else {
-          const imageBuffer = await fetchComfyImageBuffer({
-            filename: imgInfo.filename,
-            subfolder: imgInfo.subfolder || '',
-            type: imgInfo.type || 'output'
-          });
-          const outputHash = createHash('sha256').update(imageBuffer).digest('hex');
-          let wroteToSource = false;
-          let wroteToData = false;
-
-          try {
-            await ensureDir(path.dirname(sourcePath));
-            await fs.writeFile(sourcePath, imageBuffer);
-            wroteToSource = true;
-          } catch (err) {
-            try {
-              await ensureDir(path.dirname(dataPath));
-              await fs.writeFile(dataPath, imageBuffer);
-              wroteToData = true;
-              const stats = await fs.stat(dataPath);
-              await ensureThumbnail(dataPath, imagePath, stats, thumbnailResult);
-            } catch (innerErr) {
-              console.error('Failed to save output image to data dir:', innerErr);
-            }
-          }
-
-          const outputExists = wroteToSource || wroteToData || existsSync(sourcePath) || existsSync(dataPath);
-          if (!outputExists) {
-            continue;
-          }
-
-          statements.insertJobOutput.run(jobId, imagePath, imgInfo.filename, now, outputHash);
+          console.warn(
+            `Output ${imagePath} was not found in the ComfyUI output folder (${sourceDir}); ` +
+              'check that COMFY_OUTPUT_DIR points at the folder ComfyUI saves to.'
+          );
+          continue;
         }
 
         const inputs = workflowInputs

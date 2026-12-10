@@ -103,6 +103,29 @@ const buildPromptData = (imagePath: string) => ({
   createdAt: Date.now()
 });
 
+const buildMetadata = () => ({
+  source: 'comfyui',
+  format: 'png',
+  width: 1024,
+  height: 768,
+  fileSize: 2048,
+  modifiedAt: Date.now(),
+  hasWorkflow: true,
+  summary: {
+    positive: ['a cat in space'],
+    negative: ['blurry'],
+    models: [{ type: 'Checkpoint', name: 'sdxl_base.safetensors' }],
+    loras: [{ name: 'detail.safetensors', strengthModel: 0.8, strengthClip: 0.6 }],
+    samplers: [
+      { nodeId: '3', classType: 'KSampler', seed: 42, steps: 30, cfg: 7, sampler: 'euler', scheduler: 'normal', denoise: 1 }
+    ],
+    guidance: null,
+    latentSize: { width: 1024, height: 1024, batchSize: 1 }
+  },
+  prompt: { '3': { class_type: 'KSampler', inputs: {} } },
+  parameters: null
+});
+
 type RenderParams = {
   image: ImageItem;
   modalTool?: ModalTool;
@@ -211,6 +234,9 @@ describe('ImageModal prompt loading', () => {
       if (!path.includes(encodeURIComponent(image.id))) {
         throw new Error(`Unexpected API path: ${path}`);
       }
+      if (path.endsWith('/metadata')) {
+        return Promise.resolve(buildMetadata());
+      }
       if (options?.signal) {
         capturedSignals.push(options.signal);
       }
@@ -254,11 +280,62 @@ describe('ImageModal prompt loading', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Prompt metadata')).toBeInTheDocument();
+      expect(screen.getByLabelText('Image info')).toBeInTheDocument();
       expect(screen.getByLabelText('View prompt data')).toBeInTheDocument();
     });
 
     expect(capturedSignals).toHaveLength(2);
     expect(capturedSignals[1].aborted).toBe(false);
+  });
+
+  it('shows the info button even when the image has no app job prompt data', async () => {
+    const image = buildImage('plain/no-job.png');
+    apiMock.mockImplementation(() => Promise.reject(new Error('No prompt data found for this image')));
+
+    renderModal({ image });
+
+    await waitFor(() => {
+      expect(apiMock).toHaveBeenCalled();
+    });
+    expect(screen.getByLabelText('View prompt data')).toBeInTheDocument();
+  });
+
+  it('shows embedded generation metadata in the info panel', async () => {
+    const image = buildImage('set-one/meta.png');
+    apiMock.mockImplementation((path: string) => {
+      if (path === `/api/images/${encodeURIComponent(image.id)}/metadata`) {
+        return Promise.resolve(buildMetadata());
+      }
+      return Promise.reject(new Error('No prompt data found for this image'));
+    });
+
+    renderModal({ image, modalTool: 'prompt' });
+
+    await waitFor(() => {
+      expect(screen.getByText('a cat in space')).toBeInTheDocument();
+    });
+    expect(screen.getByText('blurry')).toBeInTheDocument();
+    expect(screen.getByText('sdxl_base.safetensors')).toBeInTheDocument();
+    expect(screen.getByText('detail.safetensors')).toBeInTheDocument();
+    expect(screen.getByText('model 0.8 · clip 0.6')).toBeInTheDocument();
+    expect(screen.getByText('euler')).toBeInTheDocument();
+    expect(screen.getByText('1024 × 768')).toBeInTheDocument();
+    expect(screen.queryByText('No prompt data found for this image')).not.toBeInTheDocument();
+  });
+
+  it('says so when an image has no embedded metadata', async () => {
+    const image = buildImage('set-one/bare.png');
+    apiMock.mockImplementation((path: string) => {
+      if (path.endsWith('/metadata')) {
+        return Promise.resolve({ ...buildMetadata(), source: null, summary: null, prompt: null });
+      }
+      return Promise.reject(new Error('No prompt data found for this image'));
+    });
+
+    renderModal({ image, modalTool: 'prompt' });
+
+    await waitFor(() => {
+      expect(screen.getByText('No generation metadata is embedded in this image.')).toBeInTheDocument();
+    });
   });
 });

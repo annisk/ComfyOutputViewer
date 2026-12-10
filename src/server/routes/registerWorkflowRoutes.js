@@ -15,7 +15,7 @@ export function registerWorkflowRoutes(app, deps) {
     ensureOverallEntry,
     getQueueInfoForPrompt,
     getThumbUrl,
-    resolveDataPath,
+    resolveImagePath,
     isHashBlacklisted,
     existsSync,
     wsClients,
@@ -966,8 +966,8 @@ function outputExists(imagePath, outputHash) {
   if (outputHash && isHashBlacklisted(outputHash)) {
     return false;
   }
-  const dataPath = resolveDataPath(imagePath);
-  return existsSync(dataPath);
+  const imageFilePath = resolveImagePath(imagePath);
+  return existsSync(imageFilePath);
 }
 
 // Get job status

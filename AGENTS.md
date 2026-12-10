@@ -6,8 +6,8 @@ while working in this repository.
 ## App Overview
 
 Comfy Output Viewer is a local-first image browser for ComfyUI outputs with tag-based organization.
-It mirrors images from a configured source directory into a data directory,
-generates thumbnails, and provides a modern web UI for browsing, filtering,
+It reads images directly from a configured read-only source directory (never writing to it),
+keeps thumbnails and SQLite metadata in a separate data directory, generates thumbnails, and provides a modern web UI for browsing, filtering,
 and managing images.
 
 ### Key User Flows

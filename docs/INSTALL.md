@@ -101,7 +101,7 @@ The start script forces production mode and defaults to port `8008` when no port
 At minimum, configure:
 
 - `COMFY_OUTPUT_DIR`: Your ComfyUI output directory.
-- `DATA_DIR`: Writable directory for mirrored data, thumbnails, and SQLite metadata.
+- `DATA_DIR`: Writable directory for thumbnails and SQLite metadata (images are read directly from the output folder, not copied).
 
 Use `.env.example` as your baseline.
 

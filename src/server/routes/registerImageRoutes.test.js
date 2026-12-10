@@ -50,6 +50,7 @@ function createDeps(overrides = {}) {
     removeFileIfExists: vi.fn(),
     findExistingInputByHash: vi.fn(async () => null),
     resolveImageExtension: vi.fn(() => ''),
+    readImageMetadataForPath: vi.fn(async () => ({ source: null, summary: null })),
     ...overrides
   };
 }
@@ -158,5 +159,35 @@ describe('registerImageRoutes', () => {
 
     expect(response.status).toBe(400);
     expect(response.text).toContain('Unsupported image type');
+  });
+
+  it('returns embedded image metadata and maps missing files to 404', async () => {
+    const app = express();
+    const readImageMetadataForPath = vi.fn(async (imagePath) => {
+      if (imagePath === 'missing.png') {
+        const err = new Error('nope');
+        err.code = 'ENOENT';
+        throw err;
+      }
+      if (imagePath === '../escape.png') throw new Error('Invalid path');
+      return { source: 'comfyui', summary: { positive: ['hello'] } };
+    });
+    const buildImageItem = vi.fn(async () => ({ id: 'sub/a.png' }));
+    registerImageRoutes(app, createDeps({ readImageMetadataForPath, buildImageItem }));
+
+    const ok = await request(app).get(`/api/images/${encodeURIComponent('sub/a.png')}/metadata`);
+    expect(ok.status).toBe(200);
+    expect(ok.body.summary.positive).toEqual(['hello']);
+    expect(readImageMetadataForPath).toHaveBeenCalledWith('sub/a.png');
+
+    const missing = await request(app).get('/api/images/missing.png/metadata');
+    expect(missing.status).toBe(404);
+
+    const invalid = await request(app).get(`/api/images/${encodeURIComponent('../escape.png')}/metadata`);
+    expect(invalid.status).toBe(400);
+
+    const item = await request(app).get('/api/images/sub%2Fa.png');
+    expect(item.status).toBe(200);
+    expect(buildImageItem).toHaveBeenCalledWith('sub/a.png', expect.anything());
   });
 });

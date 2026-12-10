@@ -31,14 +31,17 @@ export function registerImageRoutes(app, deps) {
     buildImageItem,
     removeFileIfExists,
     findExistingInputByHash,
-    resolveImageExtension
+    resolveImageExtension,
+    readImageMetadataForPath
   } = deps;
-app.use('/images', express.static(DATA_DIR));
+// Thumbnails live in the writable data dir; images are served read-only from the source folder.
+app.use('/images/.thumbs', express.static(path.join(DATA_DIR, '.thumbs')));
+app.use('/images', express.static(SOURCE_DIR));
 
 app.get('/api/images', async (_req, res) => {
   try {
     const metadata = loadMetadata();
-    const { images } = await listImages(DATA_DIR, metadata);
+    const { images } = await listImages(SOURCE_DIR, metadata);
     res.json({
       images,
       sourceDir: SOURCE_DIR,
@@ -258,6 +261,22 @@ app.get('/api/images/:path(*)/prompt', async (req, res) => {
     });
   } catch (err) {
     res.status(500).send(err instanceof Error ? err.message : 'Failed to get prompt data');
+  }
+});
+
+// Generation metadata embedded in the image file (prompt, models, LoRAs, sampler settings)
+app.get('/api/images/:path(*)/metadata', async (req, res) => {
+  try {
+    const metadata = await readImageMetadataForPath(req.params.path);
+    res.json(metadata);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return res.status(404).send('Image not found');
+    }
+    if (err instanceof Error && err.message === 'Invalid path') {
+      return res.status(400).send('Invalid path');
+    }
+    res.status(500).send(err instanceof Error ? err.message : 'Failed to read image metadata');
   }
 });
 

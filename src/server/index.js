@@ -14,6 +14,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createDatabase } from './db/createDatabase.js';
 import { createMetadataRepository } from './db/createMetadataRepository.js';
 import { createImageService } from './services/createImageService.js';
+import { readImageMetadata } from './lib/imageMetadata.js';
 import { createComfyRuntimeService } from './services/createComfyRuntimeService.js';
 import { createQueueService } from './services/createQueueService.js';
 import { createWorkflowExecutionService } from './services/createWorkflowExecutionService.js';
@@ -135,6 +136,7 @@ const {
   getThumbUrl,
   buildImageItem,
   resolveDataPath,
+  resolveImagePath,
   removeFileIfExists,
   hashFile,
   deleteImageByPath,
@@ -240,7 +242,8 @@ registerImageRoutes(app, {
   buildImageItem,
   removeFileIfExists,
   findExistingInputByHash,
-  resolveImageExtension
+  resolveImageExtension,
+  readImageMetadataForPath: (relPath) => readImageMetadata(resolveImagePath(relPath))
 });
 
 const { buildJobPayload, resolveTriggeredInputValues, executeWorkflowFromInputMap } =
@@ -260,7 +263,7 @@ const { buildJobPayload, resolveTriggeredInputValues, executeWorkflowFromInputMa
     ensureOverallEntry,
     getQueueInfoForPrompt,
     getThumbUrl,
-    resolveDataPath,
+    resolveImagePath,
     isHashBlacklisted,
     existsSync,
     wsClients,

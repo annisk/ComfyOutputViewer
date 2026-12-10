@@ -442,7 +442,7 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
 
   const handleDeleteImage = useCallback(async (image: ImageItem) => {
     const confirmed = window.confirm(
-      `Remove "${image.name}"? It will be blacklisted from future syncs.`
+      `Remove "${image.name}" from the library? The original file in the ComfyUI output folder is not deleted.`
     );
     if (!confirmed) return;
     setSelectedId(null);
@@ -454,8 +454,7 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
     }));
     try {
       const response = await deleteImage(image.id);
-      const suffix = response.blacklisted > 0 ? ' and blacklisted it from sync.' : '.';
-      setStatus(`Removed "${image.name}"${suffix}`);
+      setStatus(`Removed "${image.name}" from the library.`);
     } catch (err) {
       await handleApiFailure(err, 'Failed to delete image');
     }
@@ -513,7 +512,7 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
   const handleBulkDelete = useCallback(async () => {
     if (!selectedCount) return;
     const confirmed = window.confirm(
-      `Remove ${selectedCount} images? They will be blacklisted from future syncs.`
+      `Remove ${selectedCount} images from the library? The original files in the ComfyUI output folder are not deleted.`
     );
     if (!confirmed) return;
     const paths = [...selectedIds];
@@ -526,8 +525,7 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
     }));
     try {
       const response = await bulkDelete(paths);
-      const suffix = response.blacklisted > 0 ? `; blacklisted ${response.blacklisted}.` : '.';
-      setStatus(`Removed ${response.deleted} images${suffix}`);
+      setStatus(`Removed ${response.deleted} images from the library.`);
     } catch (err) {
       await handleApiFailure(err, 'Failed to delete images');
     }
@@ -589,10 +587,10 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
 
   const handleSync = useCallback(async () => {
     try {
-      setStatus('Syncing from source...');
+      setStatus('Scanning output folder...');
       const result = await api<SyncResponse>('/api/sync', { method: 'POST' });
       const thumbText = typeof result.thumbnails === 'number' ? `, ${result.thumbnails} thumbs` : '';
-      setStatus(`Synced ${result.copied} files (scanned ${result.scanned}${thumbText}).`);
+      setStatus(`Scanned ${result.scanned} images${thumbText ? ` (${thumbText.slice(2)} created)` : ''}.`);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to sync');

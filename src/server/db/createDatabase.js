@@ -75,6 +75,17 @@ export function createDatabase(dbPath) {
       created_at INTEGER NOT NULL,
       output_hash TEXT
     );
+    CREATE TABLE IF NOT EXISTS removed_paths (
+      path TEXT PRIMARY KEY,
+      hash TEXT,
+      size INTEGER,
+      mtime_ms REAL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS app_state (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS image_prompts (
       image_path TEXT PRIMARY KEY,
       job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
@@ -171,6 +182,18 @@ function prepareStatements(database) {
     selectBlacklist: database.prepare('SELECT 1 FROM blacklist WHERE hash = ? LIMIT 1'),
     insertBlacklist: database.prepare(
       'INSERT OR IGNORE INTO blacklist (hash, created_at) VALUES (?, ?)'
+    ),
+    hasBlacklist: database.prepare('SELECT 1 FROM blacklist LIMIT 1'),
+    // Images removed from the library (the source folder is read-only, so files stay on disk)
+    selectRemovedPaths: database.prepare('SELECT path, size, mtime_ms FROM removed_paths'),
+    upsertRemovedPath: database.prepare(
+      `INSERT INTO removed_paths (path, hash, size, mtime_ms, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(path) DO UPDATE SET hash = excluded.hash, size = excluded.size,
+         mtime_ms = excluded.mtime_ms, created_at = excluded.created_at`
+    ),
+    selectAppState: database.prepare('SELECT value FROM app_state WHERE key = ?'),
+    upsertAppState: database.prepare(
+      'INSERT INTO app_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
     ),
     hasMeta: database.prepare('SELECT 1 FROM meta LIMIT 1'),
     hasTags: database.prepare('SELECT 1 FROM tags LIMIT 1'),

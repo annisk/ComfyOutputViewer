@@ -67,6 +67,27 @@ export function createImageService({
     return null;
   }
 
+  // The source (ComfyUI output) folder is read-only: images removed in the app
+  // are recorded here and filtered out instead of being deleted from disk.
+  function loadRemovedPaths() {
+    const removed = new Map();
+    const rows = statements.selectRemovedPaths?.all?.() ?? [];
+    for (const row of rows) {
+      removed.set(row.path, row);
+    }
+    return removed;
+  }
+
+  function isRemovedPath(removed, relPath, stats) {
+    const entry = removed.get(relPath);
+    if (!entry) return false;
+    // A different file written later under the same name is shown again.
+    if (entry.size === null || entry.size === undefined || entry.mtime_ms === null || entry.mtime_ms === undefined) {
+      return true;
+    }
+    return entry.size === stats.size && Math.abs(entry.mtime_ms - stats.mtimeMs) < 1;
+  }
+
   async function listImages(root, metadata) {
     const images = [];
 
@@ -74,12 +95,12 @@ export function createImageService({
       return { images };
     }
 
-    await walkDir(root, '', images, metadata);
+    await walkDir(root, '', images, metadata, loadRemovedPaths());
 
     return { images };
   }
 
-  async function walkDir(currentDir, relDir, images, metadata) {
+  async function walkDir(currentDir, relDir, images, metadata, removed) {
     const entries = await fs.readdir(currentDir, { withFileTypes: true });
     for (const entry of entries) {
       if (entry.name === '.comfy_viewer.json' || entry.name === '.comfy_viewer.sqlite') continue;
@@ -87,11 +108,12 @@ export function createImageService({
       const entryPath = path.join(currentDir, entry.name);
       if (entry.isDirectory()) {
         const nextRel = relDir ? `${relDir}/${entry.name}` : entry.name;
-        await walkDir(entryPath, nextRel, images, metadata);
+        await walkDir(entryPath, nextRel, images, metadata, removed);
       } else if (entry.isFile() && isImageFile(entry.name)) {
         const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
         const thumbUrl = getThumbUrl(relPath);
         const stats = await fs.stat(entryPath);
+        if (isRemovedPath(removed, relPath, stats)) continue;
         const createdMs = Number.isFinite(stats.birthtimeMs) && stats.birthtimeMs > 0
           ? stats.birthtimeMs
           : Number.isFinite(stats.ctimeMs) && stats.ctimeMs > 0
@@ -121,9 +143,10 @@ export function createImageService({
   }
 
   async function buildImageItem(relPath, metadata) {
-    const fullPath = resolveDataPath(relPath);
+    const fullPath = resolveImagePath(relPath);
     if (!existsSync(fullPath)) return null;
     const stats = await fs.stat(fullPath);
+    if (isRemovedPath(loadRemovedPaths(), relPath, stats)) return null;
     const createdMs = Number.isFinite(stats.birthtimeMs) && stats.birthtimeMs > 0
       ? stats.birthtimeMs
       : Number.isFinite(stats.ctimeMs) && stats.ctimeMs > 0
@@ -159,6 +182,11 @@ export function createImageService({
 
   function resolveSourcePath(relPath) {
     return resolvePathWithinRoot(sourceDir, relPath);
+  }
+
+  // Library images are read straight from the (read-only) source folder.
+  function resolveImagePath(relPath) {
+    return resolveSourcePath(relPath);
   }
 
   async function removeFileIfExists(filePath) {
@@ -202,19 +230,20 @@ export function createImageService({
   }
 
   async function deleteSingleImage(relPath) {
-    const dataPath = resolveDataPath(relPath);
+    // Never touches the source folder: the image is removed from the library
+    // (recorded in removed_paths) and its app-owned files are cleaned up.
+    const sourcePath = resolveSourcePath(relPath);
     const thumbPath = path.join(thumbDir, `${relPath}.jpg`);
-    let hash;
-    if (existsSync(dataPath)) {
-      hash = await hashFile(dataPath);
-    } else {
-      const sourcePath = resolveSourcePath(relPath);
-      if (existsSync(sourcePath)) {
-        hash = await hashFile(sourcePath);
-      }
+    let hash = null;
+    let stats = null;
+    if (existsSync(sourcePath)) {
+      stats = await fs.stat(sourcePath);
+      hash = await hashFile(sourcePath);
     }
-    await removeFileIfExists(dataPath);
     await removeFileIfExists(thumbPath);
+    // Copy left behind by older versions that mirrored the source into the data dir.
+    await removeFileIfExists(resolveDataPath(relPath));
+    statements.upsertRemovedPath?.run?.(relPath, hash, stats?.size ?? null, stats?.mtimeMs ?? null, Date.now());
     if (hash) {
       addHashToBlacklist(hash);
     }
@@ -223,57 +252,55 @@ export function createImageService({
     return { ok: true, deleted: true, blacklisted: Boolean(hash) };
   }
 
+  // Older versions deleted the mirrored copy and blacklisted its hash. Those
+  // originals still exist in the source folder, so hide them once on upgrade.
+  async function migrateLegacyBlacklist() {
+    const stateKey = 'legacy_blacklist_migrated';
+    if (!statements.selectAppState || !statements.upsertAppState) return;
+    if (statements.selectAppState.get(stateKey)) return;
+    if (statements.hasBlacklist?.get?.() && existsSync(sourceDir)) {
+      console.log('Hiding images removed before the switch to read-only source; hashing source folder once…');
+      const now = Date.now();
+      await forEachSourceImage(sourceDir, '', async (filePath, relPath) => {
+        const hash = await hashFile(filePath);
+        if (!isHashBlacklisted(hash)) return;
+        const stats = await fs.stat(filePath);
+        statements.upsertRemovedPath?.run?.(relPath, hash, stats.size, stats.mtimeMs, now);
+      });
+    }
+    statements.upsertAppState.run(stateKey, String(Date.now()));
+  }
+
+  async function forEachSourceImage(currentDir, relDir, visit) {
+    const entries = await fs.readdir(currentDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const entryPath = path.join(currentDir, entry.name);
+      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (entry.name === '.thumbs') continue;
+        await forEachSourceImage(entryPath, relPath, visit);
+      } else if (entry.isFile() && isImageFile(entry.name)) {
+        await visit(entryPath, relPath);
+      }
+    }
+  }
+
+  // Indexes the read-only source folder: nothing is copied, only thumbnails
+  // are generated into the data dir. `copied` is kept for API compatibility.
   async function syncSourceToData() {
     const result = { scanned: 0, copied: 0, thumbnails: 0 };
     if (!existsSync(sourceDir)) {
       return result;
     }
-    await copyImages(sourceDir, dataDir, result);
+    await migrateLegacyBlacklist();
+    const removed = loadRemovedPaths();
+    await forEachSourceImage(sourceDir, '', async (filePath, relPath) => {
+      result.scanned += 1;
+      const stats = await fs.stat(filePath);
+      if (isRemovedPath(removed, relPath, stats)) return;
+      await ensureThumbnail(filePath, relPath, stats, result);
+    });
     return result;
-  }
-
-  async function copyImages(sourcePath, targetDir, result, rel = '') {
-    const entries = await fs.readdir(sourcePath, { withFileTypes: true });
-    for (const entry of entries) {
-      const sourceFilePath = path.join(sourcePath, entry.name);
-      const nextRel = rel ? path.join(rel, entry.name) : entry.name;
-      if (entry.isDirectory()) {
-        if (entry.name === '.thumbs') continue;
-        await copyImages(sourceFilePath, targetDir, result, nextRel);
-      } else if (entry.isFile() && isImageFile(entry.name)) {
-        result.scanned += 1;
-        const targetPath = path.join(targetDir, nextRel);
-        await ensureDir(path.dirname(targetPath));
-        const sourceStat = await fs.stat(sourceFilePath);
-        let targetStat;
-        let targetExists = false;
-        let shouldCopy = true;
-        try {
-          targetStat = await fs.stat(targetPath);
-          targetExists = true;
-          if (targetStat.mtimeMs >= sourceStat.mtimeMs && targetStat.size === sourceStat.size) {
-            shouldCopy = false;
-          }
-        } catch {
-          shouldCopy = true;
-        }
-        if (shouldCopy) {
-          const hash = await hashFile(sourceFilePath);
-          if (isHashBlacklisted(hash)) {
-            await removeFileIfExists(targetPath);
-            await removeFileIfExists(path.join(thumbDir, `${nextRel}.jpg`));
-            continue;
-          }
-          await fs.copyFile(sourceFilePath, targetPath);
-          result.copied += 1;
-          targetStat = await fs.stat(targetPath);
-          targetExists = true;
-        }
-        if (targetExists) {
-          await ensureThumbnail(targetPath, nextRel, targetStat, result);
-        }
-      }
-    }
   }
 
   async function getSharp() {
@@ -325,6 +352,7 @@ export function createImageService({
     buildImageItem,
     resolveDataPath,
     resolveSourcePath,
+    resolveImagePath,
     removeFileIfExists,
     hashFile,
     deleteImageByPath,
