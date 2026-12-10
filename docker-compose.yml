@@ -1,0 +1,29 @@
+services:
+  comfy-output-viewer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: comfy-output-viewer:latest
+    container_name: comfy-output-viewer
+    restart: unless-stopped
+    # Run as your host user so files written to ./data stay owned by you.
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${HOST_PORT:-8008}:8008"
+    environment:
+      SERVER_PORT: 8008
+      COMFY_OUTPUT_DIR: /comfy/output
+      DATA_DIR: /data
+      # ComfyUI running on the Docker host by default; point at another host/container if needed.
+      COMFY_API_URL: ${COMFY_API_URL:-http://host.docker.internal:8188}
+      SYNC_INTERVAL_MS: ${SYNC_INTERVAL_MS:-0}
+      THUMB_MAX: ${THUMB_MAX:-512}
+      THUMB_QUALITY: ${THUMB_QUALITY:-72}
+    volumes:
+      # ComfyUI output folder (read-only source).
+      - ${COMFY_OUTPUT_DIR:-/var/lib/comfyui/output}:/comfy/output:ro
+      # App-managed mirror, thumbnails, SQLite DB and workflows.
+      - ${DATA_DIR:-./data}:/data
+    extra_hosts:
+      # Makes host.docker.internal resolve on Linux too.
+      - "host.docker.internal:host-gateway"

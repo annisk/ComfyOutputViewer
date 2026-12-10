@@ -1,0 +1,13 @@
+node_modules
+dist
+coverage
+.mock-dev
+.cache
+.git
+.env
+.DS_Store
+result
+data
+screenshots
+*.md
+!README.md
