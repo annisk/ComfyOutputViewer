@@ -51,6 +51,7 @@ function createDeps(overrides = {}) {
     findExistingInputByHash: vi.fn(async () => null),
     resolveImageExtension: vi.fn(() => ''),
     readImageMetadataForPath: vi.fn(async () => ({ source: null, summary: null })),
+    readEmbeddedWorkflowForPath: vi.fn(async () => null),
     ...overrides
   };
 }
@@ -189,5 +190,37 @@ describe('registerImageRoutes', () => {
     const item = await request(app).get('/api/images/sub%2Fa.png');
     expect(item.status).toBe(200);
     expect(buildImageItem).toHaveBeenCalledWith('sub/a.png', expect.anything());
+  });
+
+  it('serves the embedded workflow cross-origin and 404s when there is none', async () => {
+    const app = express();
+    const readEmbeddedWorkflowForPath = vi.fn(async (imagePath) => {
+      if (imagePath === 'none.png') return null;
+      if (imagePath === 'missing.png') {
+        const err = new Error('nope');
+        err.code = 'ENOENT';
+        throw err;
+      }
+      if (imagePath === '../escape.png') throw new Error('Invalid path');
+      return { format: 'ui', name: 'a', workflow: { nodes: [], links: [] } };
+    });
+    registerImageRoutes(app, createDeps({ readEmbeddedWorkflowForPath }));
+
+    const ok = await request(app).get(`/api/images/${encodeURIComponent('sub/a.png')}/workflow`);
+    expect(ok.status).toBe(200);
+    expect(ok.headers['access-control-allow-origin']).toBe('*');
+    expect(ok.body).toEqual({ format: 'ui', name: 'a', workflow: { nodes: [], links: [] } });
+    expect(readEmbeddedWorkflowForPath).toHaveBeenCalledWith('sub/a.png');
+
+    const none = await request(app).get('/api/images/none.png/workflow');
+    expect(none.status).toBe(404);
+    expect(none.headers['access-control-allow-origin']).toBe('*');
+    expect(none.body.error).toContain('No workflow');
+
+    const missing = await request(app).get('/api/images/missing.png/workflow');
+    expect(missing.status).toBe(404);
+
+    const invalid = await request(app).get(`/api/images/${encodeURIComponent('../escape.png')}/workflow`);
+    expect(invalid.status).toBe(400);
   });
 });

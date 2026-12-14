@@ -584,7 +584,7 @@ function parseFrameRate(value) {
   return Number.isFinite(rate) ? Number(rate.toFixed(3)) : null;
 }
 
-export async function readVideoMetadata(filePath, fileStat, { probe = probeVideo } = {}) {
+export async function readVideoMetadata(filePath, fileStat, { probe = probeVideo, includeWorkflow = false } = {}) {
   let probed = null;
   try {
     probed = await probe(filePath);
@@ -628,7 +628,8 @@ export async function readVideoMetadata(filePath, fileStat, { probe = probeVideo
     hasWorkflow: Boolean(workflow),
     summary: prompt ? summarizeComfyPrompt(prompt) : null,
     prompt,
-    parameters: null
+    parameters: null,
+    ...(includeWorkflow ? { workflow } : {})
   };
 }
 
@@ -662,6 +663,22 @@ export async function readImageMetadata(filePath, options = {}) {
     hasWorkflow: Boolean(workflow),
     summary,
     prompt,
-    parameters: chunks.parametersText
+    parameters: chunks.parametersText,
+    ...(options.includeWorkflow ? { workflow } : {})
   };
+}
+
+// The graph to open in the ComfyUI editor: the UI workflow when embedded,
+// otherwise the API prompt (ComfyUI can lay that out itself). Null when the
+// file carries neither.
+export async function readEmbeddedWorkflow(filePath, options = {}) {
+  const metadata = await readImageMetadata(filePath, { ...options, includeWorkflow: true });
+  const name = path.basename(filePath, path.extname(filePath));
+  if (metadata.workflow && typeof metadata.workflow === 'object') {
+    return { format: 'ui', name, workflow: metadata.workflow };
+  }
+  if (metadata.prompt && typeof metadata.prompt === 'object') {
+    return { format: 'api', name, workflow: metadata.prompt };
+  }
+  return null;
 }

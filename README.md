@@ -33,6 +33,7 @@ https://github.com/user-attachments/assets/2c972fed-431e-44f6-a219-5bce8feea43d
 - [Install](#install)
 - [Quick Start](#quick-start)
 - [Configuration](#configuration)
+- [Open in ComfyUI](#open-in-comfyui)
 - [API Reference](#api-reference)
 - [Development](#development)
 - [Testing](#testing)
@@ -50,6 +51,7 @@ https://github.com/user-attachments/assets/2c972fed-431e-44f6-a219-5bce8feea43d
 - Bulk auto-tag from prompt metadata with review-and-edit modal before apply.
 - Fast thumbnail browsing with detail modal zoom/pan and mobile-friendly navigation.
 - Slideshow mode based on current filters/sort.
+- **Open in ComfyUI**: open the workflow embedded in an image or video in a new ComfyUI tab (needs the small bundled ComfyUI extension, see [Open in ComfyUI](#open-in-comfyui)).
 
 ### Workflows
 
@@ -210,6 +212,24 @@ Configure via environment variables or `.env`:
 | `MOCK_DEV_ROOT` | `.mock-dev` | Seed root used by `npm run mock:seed`. |
 | `MOCK_DEV_MODE` | `0` | Enables stable mock job payload behavior for demos. |
 
+## Open in ComfyUI
+
+In the image/video viewer, the workflow button (or the **O** key) opens a new ComfyUI tab with that file's embedded workflow loaded. It uses the UI workflow when the file has one, otherwise the API prompt.
+
+1. **Set the ComfyUI URL** under *View options* (sliders icon) → *ComfyUI URL*. Use the address your browser reaches ComfyUI at, e.g. `http://192.168.1.10:8188`. It's saved per browser. Left empty, it defaults to port 8188 on the host you opened the viewer from.
+2. **Install the extension into ComfyUI.** Stock ComfyUI can't load a workflow from a link, so copy [`comfyui-extension/ComfyOutputViewer-OpenWorkflow`](comfyui-extension/ComfyOutputViewer-OpenWorkflow) into ComfyUI's `custom_nodes/` folder and restart ComfyUI:
+
+   ```bash
+   cp -r comfyui-extension/ComfyOutputViewer-OpenWorkflow /path/to/ComfyUI/custom_nodes/
+   ```
+
+   It adds no nodes. When ComfyUI opens with `?cov_workflow=<viewer URL>`, it fetches the workflow from the viewer and loads it into the editor in a new workflow tab. It never queues anything.
+
+Notes:
+- ComfyUI's page fetches the workflow from the viewer in your browser, so the viewer must be reachable from your browser at the address you opened it with.
+- If ComfyUI is served over `https` and the viewer over plain `http`, the browser blocks the fetch (mixed content). Serve both the same way.
+- Without the extension the tab still opens ComfyUI, just without the workflow. You can drag the original PNG into ComfyUI instead.
+
 ## API Reference
 
 ### Image + metadata endpoints
@@ -223,6 +243,8 @@ Configure via environment variables or `.env`:
 - `POST /api/prompts/bulk`
 - `POST /api/sync`
 - `GET /api/images/:path/prompt`
+- `GET /api/images/:path/metadata` (embedded generation metadata)
+- `GET /api/images/:path/workflow` (embedded workflow as `{ format: 'ui' | 'api', name, workflow }`, cross-origin readable for the ComfyUI extension)
 
 ### Workflow + jobs endpoints
 
@@ -310,6 +332,7 @@ nix build .#comfy-output-viewer --no-link
 - If startup fails with missing source dir, verify `COMFY_OUTPUT_DIR` exists and permissions allow read access.
 - If thumbnails are slow, ensure `sharp` can load native deps (notably `libvips` on Linux).
 - If Comfy job updates stall, verify `COMFY_API_URL` and websocket accessibility.
+- If **Open in ComfyUI** opens ComfyUI without the workflow, check the extension is in `custom_nodes/` (ComfyUI was restarted), the *ComfyUI URL* setting, and the browser console in the ComfyUI tab.
 - If deleted images reappear, verify deletion used app APIs so hashes enter blacklist metadata.
 
 ## License

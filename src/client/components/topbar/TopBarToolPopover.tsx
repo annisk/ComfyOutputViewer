@@ -3,6 +3,7 @@ import { COLUMN_MIN } from '../../constants';
 import type { ActiveTool, SortMode, TileFit } from '../../types';
 import { Button } from '../ui/button';
 import RatingStars from '../RatingStars';
+import ComfyUiUrlSetting from './ComfyUiUrlSetting';
 
 type TopBarToolPopoverProps = {
   activeTool: Exclude<ActiveTool, null>;
@@ -108,6 +109,9 @@ export default function TopBarToolPopover({
               <option value="rating-asc">Rating (low to high)</option>
             </select>
           </label>
+          <div className="border-t border-border/70 pt-3">
+            <ComfyUiUrlSetting />
+          </div>
         </div>
       )}
 

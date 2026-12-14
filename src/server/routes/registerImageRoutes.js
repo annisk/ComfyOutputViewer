@@ -32,7 +32,8 @@ export function registerImageRoutes(app, deps) {
     removeFileIfExists,
     findExistingInputByHash,
     resolveImageExtension,
-    readImageMetadataForPath
+    readImageMetadataForPath,
+    readEmbeddedWorkflowForPath
   } = deps;
 // Thumbnails live in the writable data dir; images are served read-only from the source folder.
 app.use('/images/.thumbs', express.static(path.join(DATA_DIR, '.thumbs')));
@@ -277,6 +278,27 @@ app.get('/api/images/:path(*)/metadata', async (req, res) => {
       return res.status(400).send('Invalid path');
     }
     res.status(500).send(err instanceof Error ? err.message : 'Failed to read image metadata');
+  }
+});
+
+// The workflow embedded in the file, for the ComfyUI "Open in ComfyUI" extension.
+// ComfyUI runs on another origin, so this one route allows cross-origin reads.
+app.get('/api/images/:path(*)/workflow', async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  try {
+    const result = await readEmbeddedWorkflowForPath(req.params.path);
+    if (!result) {
+      return res.status(404).json({ error: 'No workflow is embedded in this file' });
+    }
+    res.json(result);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return res.status(404).json({ error: 'Image not found' });
+    }
+    if (err instanceof Error && err.message === 'Invalid path') {
+      return res.status(400).json({ error: 'Invalid path' });
+    }
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to read workflow' });
   }
 });
 

@@ -8,6 +8,7 @@ import {
   findLabeledJson,
   scanVideoBuffer,
   parseA1111Parameters,
+  readEmbeddedWorkflow,
   readImageMetadata,
   readPngInfo,
   summarizeComfyPrompt
@@ -240,6 +241,26 @@ describe('file readers', () => {
     expect(metadata.source).toBe('comfyui');
     expect(metadata.hasWorkflow).toBe(true);
     expect(metadata.summary.samplers[0].seed).toBe(42);
+  });
+
+  it('returns the UI workflow for ComfyUI, falling back to the API prompt', async () => {
+    const withWorkflow = await writeTemp(
+      'wf.png',
+      pngWithChunks(textChunk('prompt', JSON.stringify(SDXL_GRAPH)), textChunk('workflow', '{"nodes":[{"id":1}],"links":[]}'))
+    );
+    expect(await readEmbeddedWorkflow(withWorkflow)).toEqual({
+      format: 'ui',
+      name: 'wf',
+      workflow: { nodes: [{ id: 1 }], links: [] }
+    });
+    expect((await readImageMetadata(withWorkflow)).workflow).toBeUndefined();
+
+    const promptOnly = await writeTemp('api.png', pngWithChunks(textChunk('prompt', JSON.stringify(SDXL_GRAPH))));
+    const api = await readEmbeddedWorkflow(promptOnly);
+    expect(api.format).toBe('api');
+    expect(api.workflow['3'].class_type).toBe('KSampler');
+
+    expect(await readEmbeddedWorkflow(await writeTemp('none.png', PNG_1X1))).toBeNull();
   });
 });
 

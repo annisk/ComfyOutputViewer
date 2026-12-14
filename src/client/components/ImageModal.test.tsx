@@ -338,4 +338,43 @@ describe('ImageModal prompt loading', () => {
       expect(screen.getByText('No generation metadata is embedded in this image.')).toBeInTheDocument();
     });
   });
+
+  it('links to ComfyUI with the workflow URL and opens it with the O key', async () => {
+    window.localStorage.setItem('cov_comfyui_url', 'http://gpu-box:8188');
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    // Keyboard shortcuts are only bound for fine pointers (desktop).
+    const matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) =>
+        ({
+          matches: true,
+          media: query,
+          onchange: null,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          addListener: () => {},
+          removeListener: () => {},
+          dispatchEvent: () => false
+        }) as unknown as MediaQueryList
+    );
+    apiMock.mockReturnValue(new Promise(() => {}));
+    const image = buildImage('set-one/first.png');
+
+    renderModal({ image });
+
+    const link = screen.getByRole('link', { name: 'Open workflow in ComfyUI' });
+    const href = new URL(link.getAttribute('href') ?? '');
+    expect(href.origin).toBe('http://gpu-box:8188');
+    expect(href.searchParams.get('cov_workflow')).toBe(
+      `${window.location.origin}/api/images/set-one/first.png/workflow`
+    );
+    expect(link).toHaveAttribute('target', '_blank');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'o' }));
+    expect(openSpy).toHaveBeenCalledWith(link.getAttribute('href'), '_blank', 'noopener,noreferrer');
+
+    openSpy.mockRestore();
+    matchMediaSpy.mockRestore();
+    window.localStorage.removeItem('cov_comfyui_url');
+  });
 });
+

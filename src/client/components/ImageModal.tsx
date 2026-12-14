@@ -5,7 +5,7 @@ import { TransformComponent, TransformWrapper } from 'react-zoom-pan-pinch';
 import type { ReactZoomPanPinchRef } from 'react-zoom-pan-pinch';
 import {
   X, Heart, Star, EyeOff, Download, Trash2, ChevronLeft, ChevronRight,
-  ZoomIn, ZoomOut, RotateCcw, Hash, Info
+  ZoomIn, ZoomOut, RotateCcw, Hash, Info, Workflow
 } from 'lucide-react';
 import { Button } from './ui/button';
 import type { ImageItem, ModalTool } from '../types';
@@ -14,6 +14,7 @@ import { normalizeTagInput } from '../utils/tags';
 import ImagePromptOverlay from './image-modal/ImagePromptOverlay';
 import { useImagePromptData } from './image-modal/useImagePromptData';
 import { useImageMetadata } from './image-modal/useImageMetadata';
+import { buildOpenInComfyUrl, useComfyUiUrl } from '../utils/comfyUi';
 
 const DEFAULT_MIN_SCALE = 0.1;
 const FIT_WIDTH_RATIO = 0.96;
@@ -72,6 +73,11 @@ export default function ImageModal({
     modalTool
   });
   const { metadata, metadataLoading, metadataError } = useImageMetadata(image.id, modalTool === 'prompt');
+  const comfyUiUrl = useComfyUiUrl();
+  const openInComfyHref = buildOpenInComfyUrl(comfyUiUrl, image.id);
+  const handleOpenInComfy = () => {
+    window.open(openInComfyHref, '_blank', 'noopener,noreferrer');
+  };
 
   const tagInputRef = useRef<HTMLInputElement | null>(null);
   const [shouldFocusTag, setShouldFocusTag] = useState(false);
@@ -364,6 +370,9 @@ export default function ImageModal({
       // Image info panel
       } else if (key === 'i' || key === 'I') {
         onTogglePrompt();
+      // Open the embedded workflow in ComfyUI (new tab)
+      } else if (key === 'o' || key === 'O') {
+        handleOpenInComfy();
       // Rating (pressing same star again clears)
       } else if (key >= '1' && key <= '5') {
         const rating = parseInt(key, 10);
@@ -373,7 +382,7 @@ export default function ImageModal({
 
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isDesktop, isVideo, modalTool, image.rating, onPrev, onNext, onToggleFavorite, onToggleTags, onToggleRating, onTogglePrompt, onClose, onRate]);
+  }, [isDesktop, isVideo, modalTool, image.rating, onPrev, onNext, onToggleFavorite, onToggleTags, onToggleRating, onTogglePrompt, onClose, onRate, openInComfyHref]);
 
   const handleAddTagValue = (value: string) => {
     const normalized = normalizeTagInput(value);
@@ -612,6 +621,16 @@ export default function ImageModal({
                 >
                   <Info className="h-4 w-4" />
                 </button>
+                <a
+                  className={toolBtnClass(false)}
+                  href={openInComfyHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`Open workflow in ComfyUI (O) — ${comfyUiUrl}`}
+                  aria-label="Open workflow in ComfyUI"
+                >
+                  <Workflow className="h-4 w-4" />
+                </a>
                 <button
                   className={`${toolBtnClass(false)} ${image.hidden ? 'text-destructive' : ''}`}
                   type="button"
