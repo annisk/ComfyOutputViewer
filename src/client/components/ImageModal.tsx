@@ -73,6 +73,7 @@ export default function ImageModal({
     modalTool
   });
   const { metadata, metadataLoading, metadataError } = useImageMetadata(image.id, modalTool === 'prompt');
+  const imageFolder = image.id.includes('/') ? image.id.slice(0, image.id.lastIndexOf('/')) : '';
   const comfyUiUrl = useComfyUiUrl();
   const [comfyStatus, setComfyStatus] = useState<null | { kind: 'saving' | 'done' | 'error'; text: string }>(null);
   const comfySavingRef = useRef(false);
@@ -622,7 +623,15 @@ export default function ImageModal({
               <button className={toolBtnClass(false)} type="button" onClick={handleClose} title="Close" aria-label="Close image viewer">
                 <X className="h-4 w-4" />
               </button>
-              <div className="ml-auto flex items-center gap-1">
+              <div
+                className="min-w-0 flex-1 truncate px-1 text-sm"
+                title={image.id}
+                data-testid="image-modal-name"
+              >
+                {imageFolder && <span className="text-muted-foreground">{imageFolder}/</span>}
+                <span className="font-medium">{image.name}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   className={toolBtnClass(modalTool === 'tags')}
                   type="button"

@@ -384,4 +384,14 @@ describe('ImageModal prompt loading', () => {
     openSpy.mockRestore();
     fetchSpy.mockRestore();
   });
+
+  it('shows the file name and its folder in the top bar', () => {
+    apiMock.mockReturnValue(new Promise(() => {}));
+    renderModal({ image: buildImage('set-one/first.png') });
+
+    const name = screen.getByTestId('image-modal-name');
+    expect(name).toHaveTextContent('set-one/first.png');
+    expect(name).toHaveAttribute('title', 'set-one/first.png');
+  });
 });
+
