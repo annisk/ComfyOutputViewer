@@ -15,6 +15,7 @@ import { createDatabase } from './db/createDatabase.js';
 import { createMetadataRepository } from './db/createMetadataRepository.js';
 import { createImageService } from './services/createImageService.js';
 import { readImageMetadata, readEmbeddedWorkflow, VIDEO_EXTENSIONS } from './lib/imageMetadata.js';
+import { createComfyWorkflowSaver } from './lib/comfyWorkflowSave.js';
 import { extractVideoFrame } from './lib/ffmpeg.js';
 import { createComfyRuntimeService } from './services/createComfyRuntimeService.js';
 import { createQueueService } from './services/createQueueService.js';
@@ -252,7 +253,12 @@ registerImageRoutes(app, {
   findExistingInputByHash,
   resolveImageExtension,
   readImageMetadataForPath: (relPath) => readImageMetadata(resolveImagePath(relPath)),
-  readEmbeddedWorkflowForPath: (relPath) => readEmbeddedWorkflow(resolveImagePath(relPath))
+  readEmbeddedWorkflowForPath: (relPath) => readEmbeddedWorkflow(resolveImagePath(relPath)),
+  saveWorkflowToComfy: createComfyWorkflowSaver({
+    comfyApiUrl: COMFY_API_URL,
+    folder: process.env.COMFY_WORKFLOW_FOLDER,
+    readWorkflow: (relPath) => readEmbeddedWorkflow(resolveImagePath(relPath))
+  })
 });
 
 const { buildJobPayload, resolveTriggeredInputValues, executeWorkflowFromInputMap } =

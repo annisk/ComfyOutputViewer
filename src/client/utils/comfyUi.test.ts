@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   COMFYUI_URL_STORAGE_KEY,
-  buildOpenInComfyUrl,
   defaultComfyUiUrl,
   getComfyUiUrl,
   normalizeComfyUiUrl,
+  sendWorkflowToComfy,
   setComfyUiUrl
 } from './comfyUi';
 
@@ -33,12 +33,16 @@ describe('comfyUi utils', () => {
     expect(getComfyUiUrl()).toBe(defaultComfyUiUrl());
   });
 
-  it('builds a ComfyUI link pointing back at the viewer workflow endpoint', () => {
-    const link = buildOpenInComfyUrl('http://gpu-box:8188', 'sub dir/a #1.png', 'http://viewer:8008');
-    const url = new URL(link);
-    expect(url.origin).toBe('http://gpu-box:8188');
-    expect(url.searchParams.get('cov_workflow')).toBe(
-      'http://viewer:8008/api/images/sub%20dir/a%20%231.png/workflow'
-    );
+  it('posts to the viewer and surfaces server errors', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, path: 'from-viewer/a.json' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'No workflow is embedded in this file.' }), { status: 404 }));
+
+    await expect(sendWorkflowToComfy('sub dir/a.png')).resolves.toEqual({ path: 'from-viewer/a.json' });
+    expect(fetchSpy).toHaveBeenCalledWith('/api/images/sub%20dir/a.png/send-to-comfy', { method: 'POST' });
+    await expect(sendWorkflowToComfy('b.png')).rejects.toThrow('No workflow is embedded in this file.');
+
+    fetchSpy.mockRestore();
   });
 });

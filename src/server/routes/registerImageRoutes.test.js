@@ -52,6 +52,7 @@ function createDeps(overrides = {}) {
     resolveImageExtension: vi.fn(() => ''),
     readImageMetadataForPath: vi.fn(async () => ({ source: null, summary: null })),
     readEmbeddedWorkflowForPath: vi.fn(async () => null),
+    saveWorkflowToComfy: vi.fn(async () => ({ ok: true, path: 'from-viewer/a.json' })),
     ...overrides
   };
 }
@@ -192,7 +193,7 @@ describe('registerImageRoutes', () => {
     expect(buildImageItem).toHaveBeenCalledWith('sub/a.png', expect.anything());
   });
 
-  it('serves the embedded workflow cross-origin and 404s when there is none', async () => {
+  it('serves the embedded workflow and 404s when there is none', async () => {
     const app = express();
     const readEmbeddedWorkflowForPath = vi.fn(async (imagePath) => {
       if (imagePath === 'none.png') return null;
@@ -208,13 +209,11 @@ describe('registerImageRoutes', () => {
 
     const ok = await request(app).get(`/api/images/${encodeURIComponent('sub/a.png')}/workflow`);
     expect(ok.status).toBe(200);
-    expect(ok.headers['access-control-allow-origin']).toBe('*');
     expect(ok.body).toEqual({ format: 'ui', name: 'a', workflow: { nodes: [], links: [] } });
     expect(readEmbeddedWorkflowForPath).toHaveBeenCalledWith('sub/a.png');
 
     const none = await request(app).get('/api/images/none.png/workflow');
     expect(none.status).toBe(404);
-    expect(none.headers['access-control-allow-origin']).toBe('*');
     expect(none.body.error).toContain('No workflow');
 
     const missing = await request(app).get('/api/images/missing.png/workflow');
@@ -223,4 +222,35 @@ describe('registerImageRoutes', () => {
     const invalid = await request(app).get(`/api/images/${encodeURIComponent('../escape.png')}/workflow`);
     expect(invalid.status).toBe(400);
   });
+
+  it('saves the workflow to ComfyUI and passes through save errors', async () => {
+    const app = express();
+    const saveWorkflowToComfy = vi.fn(async (imagePath) => {
+      if (imagePath === 'api-only.png') {
+        const err = new Error('This file only has the API prompt');
+        err.status = 422;
+        throw err;
+      }
+      if (imagePath === 'missing.png') {
+        const err = new Error('nope');
+        err.code = 'ENOENT';
+        throw err;
+      }
+      return { ok: true, path: 'from-viewer/sub - a.json' };
+    });
+    registerImageRoutes(app, createDeps({ saveWorkflowToComfy }));
+
+    const ok = await request(app).post(`/api/images/${encodeURIComponent('sub/a.png')}/send-to-comfy`);
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ ok: true, path: 'from-viewer/sub - a.json' });
+    expect(saveWorkflowToComfy).toHaveBeenCalledWith('sub/a.png');
+
+    const apiOnly = await request(app).post('/api/images/api-only.png/send-to-comfy');
+    expect(apiOnly.status).toBe(422);
+    expect(apiOnly.body.error).toContain('API prompt');
+
+    const missing = await request(app).post('/api/images/missing.png/send-to-comfy');
+    expect(missing.status).toBe(404);
+  });
 });
+

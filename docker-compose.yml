@@ -19,6 +19,7 @@ services:
       DATA_DIR: /data
       # ComfyUI running on the Docker host by default; point at another host/container if needed.
       COMFY_API_URL: ${COMFY_API_URL:-http://host.docker.internal:8188}
+      COMFY_WORKFLOW_FOLDER: ${COMFY_WORKFLOW_FOLDER:-from-viewer}
       SYNC_INTERVAL_MS: ${SYNC_INTERVAL_MS:-0}
       THUMB_MAX: ${THUMB_MAX:-512}
       THUMB_QUALITY: ${THUMB_QUALITY:-72}

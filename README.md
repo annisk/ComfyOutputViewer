@@ -51,7 +51,7 @@ https://github.com/user-attachments/assets/2c972fed-431e-44f6-a219-5bce8feea43d
 - Bulk auto-tag from prompt metadata with review-and-edit modal before apply.
 - Fast thumbnail browsing with detail modal zoom/pan and mobile-friendly navigation.
 - Slideshow mode based on current filters/sort.
-- **Open in ComfyUI**: open the workflow embedded in an image or video in a new ComfyUI tab (needs the small bundled ComfyUI extension, see [Open in ComfyUI](#open-in-comfyui)).
+- **Send to ComfyUI**: save the workflow embedded in an image or video into ComfyUI's saved workflows and open ComfyUI in a new tab (see [Open in ComfyUI](#open-in-comfyui)).
 
 ### Workflows
 
@@ -205,6 +205,7 @@ Configure via environment variables or `.env`:
 | `SYNC_INTERVAL_MS` | `0` | Auto-sync interval in ms (`0` disables). |
 | `THUMB_MAX` | `512` | Max thumbnail dimension. |
 | `THUMB_QUALITY` | `72` | JPEG thumbnail quality (0-100). |
+| `COMFY_WORKFLOW_FOLDER` | `from-viewer` | Folder inside ComfyUI's saved workflows that **Send to ComfyUI** saves into. |
 | `HIDE_VIDEO_PREVIEWS` | `true` | Hide PNGs that sit next to a video with the same name (VideoHelperSuite previews, e.g. `clip_00001.png` beside `clip_00001.mp4`). Set `false` to show them. |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | `ffmpeg` / `ffprobe` | Used for video thumbnails and reading prompts embedded in videos. Optional: without them videos still play, with a browser-generated preview. |
 | `MAX_INPUT_UPLOAD_BYTES` | `52428800` | Max workflow image upload payload size. |
@@ -214,21 +215,13 @@ Configure via environment variables or `.env`:
 
 ## Open in ComfyUI
 
-In the image/video viewer, the workflow button (or the **O** key) opens a new ComfyUI tab with that file's embedded workflow loaded. It uses the UI workflow when the file has one, otherwise the API prompt.
+In the image/video viewer, the workflow button (or the **O** key) sends that file's embedded workflow to ComfyUI and opens ComfyUI in a new tab. Nothing needs to be installed in ComfyUI.
 
-1. **Set the ComfyUI URL** under *View options* (sliders icon) → *ComfyUI URL*. Use the address your browser reaches ComfyUI at, e.g. `http://192.168.1.10:8188`. It's saved per browser. Left empty, it defaults to port 8188 on the host you opened the viewer from.
-2. **Install the extension into ComfyUI.** Stock ComfyUI can't load a workflow from a link, so copy [`comfyui-extension/ComfyOutputViewer-OpenWorkflow`](comfyui-extension/ComfyOutputViewer-OpenWorkflow) into ComfyUI's `custom_nodes/` folder and restart ComfyUI:
-
-   ```bash
-   cp -r comfyui-extension/ComfyOutputViewer-OpenWorkflow /path/to/ComfyUI/custom_nodes/
-   ```
-
-   It adds no nodes. When ComfyUI opens with `?cov_workflow=<viewer URL>`, it fetches the workflow from the viewer and loads it into the editor in a new workflow tab. It never queues anything.
-
-Notes:
-- ComfyUI's page fetches the workflow from the viewer in your browser, so the viewer must be reachable from your browser at the address you opened it with.
-- If ComfyUI is served over `https` and the viewer over plain `http`, the browser blocks the fetch (mixed content). Serve both the same way.
-- Without the extension the tab still opens ComfyUI, just without the workflow. You can drag the original PNG into ComfyUI instead.
+- The viewer's server saves the workflow through ComfyUI's own user-data API (`COMFY_API_URL`) into ComfyUI's saved workflows, under `from-viewer/` (change with `COMFY_WORKFLOW_FOLDER`). Open it from the **Workflows** sidebar in ComfyUI.
+- The file is named after the image's path, e.g. `from-viewer/2026-01 - ComfyUI_00001_.json`. Sending the same image again overwrites its copy. Delete old ones from the Workflows sidebar when you no longer need them.
+- Only files that carry the full UI workflow can be sent. Files with just the API prompt (rare for ComfyUI saves) are refused with a message.
+- The tab opens the **ComfyUI URL** set under *View options* (sliders icon), saved per browser. Use the address your browser reaches ComfyUI at, e.g. `http://192.168.1.10:8188`. Left empty, it defaults to port 8188 on the host you opened the viewer from. This can differ from `COMFY_API_URL`, which is how the viewer's server reaches ComfyUI (e.g. `http://host.docker.internal:8188` in Docker).
+- Saving writes into ComfyUI's user folder (`ComfyUI/user/default/workflows/`), never into the output folder.
 
 ## API Reference
 
@@ -244,7 +237,8 @@ Notes:
 - `POST /api/sync`
 - `GET /api/images/:path/prompt`
 - `GET /api/images/:path/metadata` (embedded generation metadata)
-- `GET /api/images/:path/workflow` (embedded workflow as `{ format: 'ui' | 'api', name, workflow }`, cross-origin readable for the ComfyUI extension)
+- `GET /api/images/:path/workflow` (embedded workflow as `{ format: 'ui' | 'api', name, workflow }`)
+- `POST /api/images/:path/send-to-comfy` (save the embedded workflow into ComfyUI's saved workflows; returns `{ ok, path }`)
 
 ### Workflow + jobs endpoints
 
@@ -332,7 +326,7 @@ nix build .#comfy-output-viewer --no-link
 - If startup fails with missing source dir, verify `COMFY_OUTPUT_DIR` exists and permissions allow read access.
 - If thumbnails are slow, ensure `sharp` can load native deps (notably `libvips` on Linux).
 - If Comfy job updates stall, verify `COMFY_API_URL` and websocket accessibility.
-- If **Open in ComfyUI** opens ComfyUI without the workflow, check the extension is in `custom_nodes/` (ComfyUI was restarted), the *ComfyUI URL* setting, and the browser console in the ComfyUI tab.
+- If **Send to ComfyUI** says it can't reach ComfyUI, check `COMFY_API_URL` from the viewer's side (inside Docker, `127.0.0.1` is the container). If the saved workflow doesn't show in ComfyUI's Workflows sidebar, reload the ComfyUI tab.
 - If deleted images reappear, verify deletion used app APIs so hashes enter blacklist metadata.
 
 ## License

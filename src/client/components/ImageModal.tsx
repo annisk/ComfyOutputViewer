@@ -14,7 +14,7 @@ import { normalizeTagInput } from '../utils/tags';
 import ImagePromptOverlay from './image-modal/ImagePromptOverlay';
 import { useImagePromptData } from './image-modal/useImagePromptData';
 import { useImageMetadata } from './image-modal/useImageMetadata';
-import { buildOpenInComfyUrl, useComfyUiUrl } from '../utils/comfyUi';
+import { sendWorkflowToComfy, useComfyUiUrl } from '../utils/comfyUi';
 
 const DEFAULT_MIN_SCALE = 0.1;
 const FIT_WIDTH_RATIO = 0.96;
@@ -74,10 +74,38 @@ export default function ImageModal({
   });
   const { metadata, metadataLoading, metadataError } = useImageMetadata(image.id, modalTool === 'prompt');
   const comfyUiUrl = useComfyUiUrl();
-  const openInComfyHref = buildOpenInComfyUrl(comfyUiUrl, image.id);
-  const handleOpenInComfy = () => {
-    window.open(openInComfyHref, '_blank', 'noopener,noreferrer');
+  const [comfyStatus, setComfyStatus] = useState<null | { kind: 'saving' | 'done' | 'error'; text: string }>(null);
+  const comfySavingRef = useRef(false);
+  const handleOpenInComfy = async () => {
+    if (comfySavingRef.current) return;
+    comfySavingRef.current = true;
+    // Open the tab while we still have the click: popup blockers drop tabs opened after an await.
+    const tab = window.open('', '_blank');
+    if (tab) tab.opener = null;
+    setComfyStatus({ kind: 'saving', text: 'Saving workflow to ComfyUI…' });
+    try {
+      const { path } = await sendWorkflowToComfy(image.id);
+      const target = `${comfyUiUrl}/`;
+      if (tab) tab.location.href = target;
+      else window.open(target, '_blank', 'noopener,noreferrer');
+      setComfyStatus({ kind: 'done', text: `Saved to ComfyUI as ${path}. Open it from the Workflows sidebar.` });
+    } catch (err) {
+      tab?.close();
+      setComfyStatus({ kind: 'error', text: err instanceof Error ? err.message : 'Saving to ComfyUI failed.' });
+    } finally {
+      comfySavingRef.current = false;
+    }
   };
+
+  useEffect(() => {
+    setComfyStatus(null);
+  }, [image.id]);
+
+  useEffect(() => {
+    if (!comfyStatus || comfyStatus.kind === 'saving') return;
+    const timer = window.setTimeout(() => setComfyStatus(null), comfyStatus.kind === 'error' ? 10000 : 7000);
+    return () => window.clearTimeout(timer);
+  }, [comfyStatus]);
 
   const tagInputRef = useRef<HTMLInputElement | null>(null);
   const [shouldFocusTag, setShouldFocusTag] = useState(false);
@@ -372,7 +400,7 @@ export default function ImageModal({
         onTogglePrompt();
       // Open the embedded workflow in ComfyUI (new tab)
       } else if (key === 'o' || key === 'O') {
-        handleOpenInComfy();
+        void handleOpenInComfy();
       // Rating (pressing same star again clears)
       } else if (key >= '1' && key <= '5') {
         const rating = parseInt(key, 10);
@@ -382,7 +410,7 @@ export default function ImageModal({
 
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isDesktop, isVideo, modalTool, image.rating, onPrev, onNext, onToggleFavorite, onToggleTags, onToggleRating, onTogglePrompt, onClose, onRate, openInComfyHref]);
+  }, [isDesktop, isVideo, modalTool, image.rating, onPrev, onNext, onToggleFavorite, onToggleTags, onToggleRating, onTogglePrompt, onClose, onRate, image.id, comfyUiUrl]);
 
   const handleAddTagValue = (value: string) => {
     const normalized = normalizeTagInput(value);
@@ -546,6 +574,16 @@ export default function ImageModal({
       aria-modal="true"
       data-image-modal="true"
     >
+      {comfyStatus && (
+        <div
+          role="status"
+          className={`pointer-events-none fixed left-1/2 top-16 z-[60] max-w-[90vw] -translate-x-1/2 rounded-md px-3 py-2 text-sm shadow-lg ${
+            comfyStatus.kind === 'error' ? 'bg-destructive text-destructive-foreground' : 'bg-background/95 text-foreground'
+          }`}
+        >
+          {comfyStatus.text}
+        </div>
+      )}
       <TransformWrapper
         key={image.id}
         ref={transformRef}
@@ -621,16 +659,16 @@ export default function ImageModal({
                 >
                   <Info className="h-4 w-4" />
                 </button>
-                <a
-                  className={toolBtnClass(false)}
-                  href={openInComfyHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={`Open workflow in ComfyUI (O) — ${comfyUiUrl}`}
-                  aria-label="Open workflow in ComfyUI"
+                <button
+                  className={toolBtnClass(comfyStatus?.kind === 'saving')}
+                  type="button"
+                  onClick={() => void handleOpenInComfy()}
+                  disabled={comfyStatus?.kind === 'saving'}
+                  title={`Send workflow to ComfyUI (O) — ${comfyUiUrl}`}
+                  aria-label="Send workflow to ComfyUI"
                 >
                   <Workflow className="h-4 w-4" />
-                </a>
+                </button>
                 <button
                   className={`${toolBtnClass(false)} ${image.hidden ? 'text-destructive' : ''}`}
                   type="button"

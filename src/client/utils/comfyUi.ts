@@ -63,9 +63,14 @@ export function useComfyUiUrl() {
   return url;
 }
 
-// ComfyUI URL that makes the ComfyOutputViewer extension fetch and load this
-// file's embedded workflow from the viewer.
-export function buildOpenInComfyUrl(comfyUiUrl: string, imageId: string, viewerOrigin = window.location.origin) {
-  const workflowUrl = `${viewerOrigin}/api/images/${encodeImagePath(imageId)}/workflow`;
-  return `${comfyUiUrl}/?cov_workflow=${encodeURIComponent(workflowUrl)}`;
+// Asks the viewer's server to save this file's embedded workflow into
+// ComfyUI's saved workflows. Resolves with the path shown in ComfyUI's
+// Workflows sidebar, e.g. "from-viewer/ComfyUI_00001_.json".
+export async function sendWorkflowToComfy(imageId: string): Promise<{ path: string }> {
+  const response = await fetch(`/api/images/${encodeImagePath(imageId)}/send-to-comfy`, { method: 'POST' });
+  const body = (await response.json().catch(() => null)) as { path?: string; error?: string } | null;
+  if (!response.ok || !body?.path) {
+    throw new Error(body?.error || `Saving to ComfyUI failed (${response.status}).`);
+  }
+  return { path: body.path };
 }

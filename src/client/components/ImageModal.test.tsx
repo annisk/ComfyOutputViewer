@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImageItem, ModalTool } from '../types';
 import ImageModal from './ImageModal';
@@ -339,42 +339,49 @@ describe('ImageModal prompt loading', () => {
     });
   });
 
-  it('links to ComfyUI with the workflow URL and opens it with the O key', async () => {
+  it('saves the workflow to ComfyUI, then points the new tab at ComfyUI', async () => {
     window.localStorage.setItem('cov_comfyui_url', 'http://gpu-box:8188');
-    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
-    // Keyboard shortcuts are only bound for fine pointers (desktop).
-    const matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation(
-      (query: string) =>
-        ({
-          matches: true,
-          media: query,
-          onchange: null,
-          addEventListener: () => {},
-          removeEventListener: () => {},
-          addListener: () => {},
-          removeListener: () => {},
-          dispatchEvent: () => false
-        }) as unknown as MediaQueryList
-    );
+    const tab = { opener: {}, location: { href: '' }, close: vi.fn() };
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => tab as unknown as Window);
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({ ok: true, path: 'from-viewer/set-one - first.json' }), { status: 200 }));
     apiMock.mockReturnValue(new Promise(() => {}));
-    const image = buildImage('set-one/first.png');
 
-    renderModal({ image });
+    renderModal({ image: buildImage('set-one/first.png') });
+    fireEvent.click(screen.getByRole('button', { name: 'Send workflow to ComfyUI' }));
 
-    const link = screen.getByRole('link', { name: 'Open workflow in ComfyUI' });
-    const href = new URL(link.getAttribute('href') ?? '');
-    expect(href.origin).toBe('http://gpu-box:8188');
-    expect(href.searchParams.get('cov_workflow')).toBe(
-      `${window.location.origin}/api/images/set-one/first.png/workflow`
-    );
-    expect(link).toHaveAttribute('target', '_blank');
-
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'o' }));
-    expect(openSpy).toHaveBeenCalledWith(link.getAttribute('href'), '_blank', 'noopener,noreferrer');
+    await waitFor(() => {
+      expect(tab.location.href).toBe('http://gpu-box:8188/');
+    });
+    expect(openSpy).toHaveBeenCalledWith('', '_blank');
+    expect(tab.opener).toBeNull();
+    expect(fetchSpy).toHaveBeenCalledWith('/api/images/set-one/first.png/send-to-comfy', { method: 'POST' });
+    expect(screen.getByRole('status')).toHaveTextContent('from-viewer/set-one - first.json');
 
     openSpy.mockRestore();
-    matchMediaSpy.mockRestore();
+    fetchSpy.mockRestore();
     window.localStorage.removeItem('cov_comfyui_url');
   });
-});
 
+  it('closes the new tab and shows the error when the save fails', async () => {
+    const tab = { opener: {}, location: { href: '' }, close: vi.fn() };
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => tab as unknown as Window);
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({ error: 'No workflow is embedded in this file.' }), { status: 404 }));
+    apiMock.mockReturnValue(new Promise(() => {}));
+
+    renderModal({ image: buildImage('set-one/bare.png') });
+    fireEvent.click(screen.getByRole('button', { name: 'Send workflow to ComfyUI' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('No workflow is embedded in this file.');
+    });
+    expect(tab.close).toHaveBeenCalled();
+    expect(tab.location.href).toBe('');
+
+    openSpy.mockRestore();
+    fetchSpy.mockRestore();
+  });
+});

@@ -51,7 +51,7 @@ export default function ComfyUiUrlSetting() {
       {error ? (
         <p className="text-xs text-destructive">{error}</p>
       ) : (
-        <p className="text-xs text-muted-foreground">Used by “Open in ComfyUI”. Leave empty for the default.</p>
+        <p className="text-xs text-muted-foreground">Opened by “Send to ComfyUI”. Leave empty for the default.</p>
       )}
     </div>
   );
