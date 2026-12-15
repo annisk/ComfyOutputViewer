@@ -58,7 +58,7 @@ describe('createWorkflowExecutionService', () => {
       currentExecutingPromptId: null
     };
     const ensureThumbnail = vi.fn();
-    const syncSourceToData = vi.fn(async () => ({ copied: 0, scanned: 0 }));
+    const refreshImageList = vi.fn(async () => []);
     const clearJobTransient = vi.fn();
     const broadcast = vi.fn();
 
@@ -76,7 +76,7 @@ describe('createWorkflowExecutionService', () => {
       hashFile,
       ensureDir: (dirPath) => fs.mkdir(dirPath, { recursive: true }),
       ensureThumbnail,
-      syncSourceToData,
+      refreshImageList,
       clearJobTransient,
       getBroadcastJobUpdate: () => broadcast
     });
@@ -88,7 +88,7 @@ describe('createWorkflowExecutionService', () => {
       runtimeState,
       service,
       ensureThumbnail,
-      syncSourceToData,
+      refreshImageList,
       clearJobTransient,
       broadcast
     };
@@ -184,7 +184,7 @@ describe('createWorkflowExecutionService', () => {
       getHistories: vi.fn(),
       getImage: vi.fn()
     };
-    const { service, sourceDir, ensureThumbnail, syncSourceToData, clearJobTransient, broadcast } =
+    const { service, sourceDir, ensureThumbnail, refreshImageList, clearJobTransient, broadcast } =
       await makeService({ statements, api });
 
     await fs.writeFile(path.join(sourceDir, 'render.png'), PNG_1X1);
@@ -199,7 +199,7 @@ describe('createWorkflowExecutionService', () => {
     );
     expect(statements.insertImagePrompt.run).toHaveBeenCalledTimes(1);
     expect(ensureThumbnail).toHaveBeenCalledTimes(1);
-    expect(syncSourceToData).toHaveBeenCalledTimes(1);
+    expect(refreshImageList).toHaveBeenCalledTimes(1);
     expect(statements.updateJobStatus.run).toHaveBeenCalledWith(
       'completed',
       null,

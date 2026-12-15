@@ -28,6 +28,7 @@ export function registerImageRoutes(app, deps) {
     deleteImageByPath,
     deleteImagesByPath,
     syncSourceToData,
+    getThumbnail,
     buildImageItem,
     removeFileIfExists,
     findExistingInputByHash,
@@ -36,8 +37,30 @@ export function registerImageRoutes(app, deps) {
     readEmbeddedWorkflowForPath,
     saveWorkflowToComfy
   } = deps;
-// Thumbnails live in the writable data dir; images are served read-only from the source folder.
-app.use('/images/.thumbs', express.static(path.join(DATA_DIR, '.thumbs')));
+// Thumbnails live in the writable data dir and are built on first request;
+// images are served read-only from the source folder.
+app.get('/images/.thumbs/*', async (req, res) => {
+  const thumbRel = req.params[0] || '';
+  if (!thumbRel.endsWith('.jpg')) {
+    return res.status(404).end();
+  }
+  try {
+    const thumbPath = await getThumbnail(thumbRel.slice(0, -'.jpg'.length));
+    if (!thumbPath) {
+      return res.status(404).end();
+    }
+    res.sendFile(thumbPath, { headers: { 'Cache-Control': 'no-cache' } });
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return res.status(404).end();
+    }
+    if (err instanceof Error && err.message === 'Invalid path') {
+      return res.status(400).end();
+    }
+    console.warn(`Thumbnail failed for ${thumbRel}:`, err instanceof Error ? err.message : err);
+    res.status(500).end();
+  }
+});
 app.use('/images', express.static(SOURCE_DIR));
 
 app.get('/api/images', async (_req, res) => {

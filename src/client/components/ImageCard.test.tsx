@@ -86,9 +86,10 @@ describe('ImageCard', () => {
     expect(img?.getAttribute('src')).toBe('/images/.thumbs/clip.mp4.jpg');
     expect(screen.getByLabelText('Video')).toBeInTheDocument();
 
-    // A failed video thumbnail must not fall back to loading the video as an <img>.
+    // A failed video thumbnail falls back to a <video> preview, never the video as an <img>.
     fireEvent.error(img as HTMLImageElement);
-    expect(img?.getAttribute('src')).toBe('/images/.thumbs/clip.mp4.jpg');
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('video')?.getAttribute('src')).toBe('/images/clip.mp4#t=0.1');
   });
 
   it('uses a video element as the preview when a video has no thumbnail', () => {

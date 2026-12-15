@@ -135,7 +135,9 @@ const imageService = createImageService({
   thumbQuality: THUMB_QUALITY,
   statements,
   addHashToBlacklist,
-  isHashBlacklisted
+  isHashBlacklisted,
+  listCacheMs: Number(process.env.LIST_CACHE_MS || 10000),
+  thumbConcurrency: Math.max(1, Number(process.env.THUMB_CONCURRENCY) || Math.min(4, os.cpus().length || 1))
 });
 const {
   ensureDir,
@@ -151,7 +153,9 @@ const {
   deleteImageByPath,
   deleteImagesByPath,
   syncSourceToData,
-  ensureThumbnail
+  ensureThumbnail,
+  getThumbnail,
+  refreshImageList
 } = imageService;
 const comfyRuntimeService = createComfyRuntimeService({
   comfyApiUrl: COMFY_API_URL,
@@ -185,7 +189,7 @@ const workflowExecutionService = createWorkflowExecutionService({
   hashFile,
   ensureDir,
   ensureThumbnail,
-  syncSourceToData,
+  refreshImageList,
   clearJobTransient,
   getBroadcastJobUpdate: () => broadcastJobUpdate
 });
@@ -248,6 +252,7 @@ registerImageRoutes(app, {
   deleteImageByPath,
   deleteImagesByPath,
   syncSourceToData,
+  getThumbnail,
   buildImageItem,
   removeFileIfExists,
   findExistingInputByHash,
@@ -436,10 +441,6 @@ if (isProd) {
   }
 }
 
-await syncSourceToData();
-resumeGeneratingJobs().catch((err) => {
-  console.warn('Failed to resume in-progress jobs:', err);
-});
 
 if (Number.isFinite(SYNC_INTERVAL_MS) && SYNC_INTERVAL_MS > 0) {
   setInterval(() => {
@@ -453,6 +454,21 @@ server.listen(port, '0.0.0.0', () => {
   console.log(`Server running on http://0.0.0.0:${port}`);
   console.log(`Source dir: ${SOURCE_DIR}`);
   console.log(`Data dir: ${DATA_DIR}`);
+});
+
+// Index the output folder in the background so the app answers right away.
+// Thumbnails are built on first request, not all up front.
+console.log('Scanning output folder in the background…');
+const startupScanStarted = Date.now();
+syncSourceToData({ thumbnails: false })
+  .then((result) => {
+    console.log(`Output folder scanned: ${result.scanned} files in ${((Date.now() - startupScanStarted) / 1000).toFixed(1)}s`);
+  })
+  .catch((err) => {
+    console.error('Startup scan of the output folder failed:', err);
+  });
+resumeGeneratingJobs().catch((err) => {
+  console.warn('Failed to resume in-progress jobs:', err);
 });
 
 function resolveDir(input) {

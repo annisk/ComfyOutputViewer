@@ -16,7 +16,12 @@ export function createImageService({
   thumbQuality,
   statements,
   addHashToBlacklist,
-  isHashBlacklisted
+  isHashBlacklisted,
+  // How long a scanned file list is served before a background rescan starts.
+  // 0 or less rescans on every request (used by tests).
+  listCacheMs = 10000,
+  thumbConcurrency = 4,
+  statConcurrency = 32
 }) {
   let sharpModule;
 
@@ -137,61 +142,150 @@ export function createImageService({
     return entry.size === stats.size && Math.abs(entry.mtime_ms - stats.mtimeMs) < 1;
   }
 
-  async function listImages(root, metadata) {
-    const images = [];
+  // Runs `worker` over `items` with at most `limit` in flight. Keeps the
+  // per-file stat calls of a scan from running one at a time, which is slow on
+  // network and WSL-mounted folders.
+  async function mapLimit(items, limit, worker) {
+    const results = new Array(items.length);
+    let next = 0;
+    const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        results[index] = await worker(items[index], index);
+      }
+    });
+    await Promise.all(runners);
+    return results;
+  }
 
-    if (!existsSync(root)) {
-      return { images };
+  function createdMsOf(stats) {
+    return Number.isFinite(stats.birthtimeMs) && stats.birthtimeMs > 0
+      ? stats.birthtimeMs
+      : Number.isFinite(stats.ctimeMs) && stats.ctimeMs > 0
+        ? stats.ctimeMs
+        : stats.mtimeMs;
+  }
+
+  // Walks the source folder and returns one record per media file (no
+  // favorites/tags; those are merged in per request).
+  async function scanSourceFiles(root) {
+    const files = [];
+    async function scanDir(currentDir, relDir) {
+      const entries = await fs.readdir(currentDir, { withFileTypes: true });
+      const videoStems = collectVideoStems(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
+      const media = [];
+      const subdirs = [];
+      for (const entry of entries) {
+        if (entry.name === '.comfy_viewer.json' || entry.name === '.comfy_viewer.sqlite') continue;
+        const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          if (entry.name !== '.thumbs') subdirs.push({ dir: path.join(currentDir, entry.name), relPath });
+        } else if (entry.isFile() && isMediaFile(entry.name) && !isVideoPreview(entry.name, videoStems)) {
+          media.push({ fullPath: path.join(currentDir, entry.name), relPath, name: entry.name });
+        }
+      }
+      const records = await mapLimit(media, statConcurrency, async (item) => {
+        try {
+          const stats = await fs.stat(item.fullPath);
+          return {
+            relPath: item.relPath,
+            name: item.name,
+            mediaType: getMediaType(item.name),
+            createdMs: createdMsOf(stats),
+            mtimeMs: stats.mtimeMs,
+            size: stats.size
+          };
+        } catch {
+          return null; // deleted mid-scan
+        }
+      });
+      for (const record of records) {
+        if (record) files.push(record);
+      }
+      for (const subdir of subdirs) {
+        await scanDir(subdir.dir, subdir.relPath);
+      }
     }
+    await scanDir(root, '');
+    return files;
+  }
 
-    await walkDir(root, '', images, metadata, loadRemovedPaths());
+  // Scanned file list, cached per root. A stale list is still served at once
+  // while a rescan runs in the background (stale-while-revalidate), so only
+  // the very first load waits for a full scan.
+  const listCache = new Map();
 
+  function startScan(root) {
+    const entry = listCache.get(root) ?? { files: null, scannedAt: 0, scanning: null };
+    listCache.set(root, entry);
+    if (!entry.scanning) {
+      entry.scanning = scanSourceFiles(root)
+        .then((files) => {
+          entry.files = files;
+          entry.scannedAt = Date.now();
+          return files;
+        })
+        .finally(() => {
+          entry.scanning = null;
+        });
+    }
+    return entry.scanning;
+  }
+
+  async function getSourceFiles(root) {
+    const entry = listCache.get(root);
+    if (listCacheMs <= 0 || !entry?.files) {
+      return startScan(root);
+    }
+    if (Date.now() - entry.scannedAt > listCacheMs && !entry.scanning) {
+      startScan(root).catch((err) => {
+        console.warn('Background rescan of the output folder failed:', err instanceof Error ? err.message : err);
+      });
+    }
+    return entry.files;
+  }
+
+  // Marks the cached list stale and rescans now (in the background unless awaited).
+  function refreshImageList(root = sourceDir) {
+    if (!existsSync(root)) return Promise.resolve([]);
+    const entry = listCache.get(root);
+    if (entry) entry.scannedAt = 0;
+    return startScan(root);
+  }
+
+  async function listImages(root, metadata) {
+    if (!existsSync(root)) {
+      return { images: [] };
+    }
+    const files = await getSourceFiles(root);
+    const removed = loadRemovedPaths();
+    const images = [];
+    for (const file of files) {
+      const relPath = file.relPath;
+      if (isRemovedPath(removed, relPath, file)) continue;
+      images.push({
+        id: relPath,
+        name: file.name,
+        mediaType: file.mediaType,
+        url: `/images/${encodeURI(relPath)}`,
+        thumbUrl: getThumbUrl(relPath),
+        favorite: metadata.favorites.has(relPath),
+        hidden: metadata.hidden.has(relPath),
+        rating: metadata.ratings.get(relPath) ?? 0,
+        tags: metadata.tagsByPath.get(relPath) || [],
+        createdMs: file.createdMs,
+        mtimeMs: file.mtimeMs,
+        size: file.size
+      });
+    }
     return { images };
   }
 
-  async function walkDir(currentDir, relDir, images, metadata, removed) {
-    const entries = await fs.readdir(currentDir, { withFileTypes: true });
-    const videoStems = collectVideoStems(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
-    for (const entry of entries) {
-      if (entry.name === '.comfy_viewer.json' || entry.name === '.comfy_viewer.sqlite') continue;
-      if (entry.isDirectory() && entry.name === '.thumbs') continue;
-      const entryPath = path.join(currentDir, entry.name);
-      if (entry.isDirectory()) {
-        const nextRel = relDir ? `${relDir}/${entry.name}` : entry.name;
-        await walkDir(entryPath, nextRel, images, metadata, removed);
-      } else if (entry.isFile() && isMediaFile(entry.name)) {
-        if (isVideoPreview(entry.name, videoStems)) continue;
-        const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
-        const thumbUrl = getThumbUrl(relPath);
-        const stats = await fs.stat(entryPath);
-        if (isRemovedPath(removed, relPath, stats)) continue;
-        const createdMs = Number.isFinite(stats.birthtimeMs) && stats.birthtimeMs > 0
-          ? stats.birthtimeMs
-          : Number.isFinite(stats.ctimeMs) && stats.ctimeMs > 0
-            ? stats.ctimeMs
-            : stats.mtimeMs;
-        images.push({
-          id: relPath,
-          name: entry.name,
-          mediaType: getMediaType(entry.name),
-          url: `/images/${encodeURI(relPath)}`,
-          thumbUrl,
-          favorite: metadata.favorites.has(relPath),
-          hidden: metadata.hidden.has(relPath),
-          rating: metadata.ratings.get(relPath) ?? 0,
-          tags: metadata.tagsByPath.get(relPath) || [],
-          createdMs,
-          mtimeMs: stats.mtimeMs,
-          size: stats.size
-        });
-      }
-    }
-  }
-
+  // Thumbnails are built on first request (see getThumbnail), so every item
+  // gets a URL unless sharp turned out to be unavailable.
   function getThumbUrl(relPath) {
-    const thumbRel = `${relPath}.jpg`;
-    const thumbPath = path.join(thumbDir, thumbRel);
-    return existsSync(thumbPath) ? `/images/.thumbs/${encodeURI(thumbRel)}` : undefined;
+    if (sharpModule === null) return undefined;
+    return `/images/.thumbs/${encodeURI(`${relPath}.jpg`)}`;
   }
 
   async function buildImageItem(relPath, metadata) {
@@ -199,11 +293,7 @@ export function createImageService({
     if (!existsSync(fullPath) || hasSiblingVideo(fullPath)) return null;
     const stats = await fs.stat(fullPath);
     if (isRemovedPath(loadRemovedPaths(), relPath, stats)) return null;
-    const createdMs = Number.isFinite(stats.birthtimeMs) && stats.birthtimeMs > 0
-      ? stats.birthtimeMs
-      : Number.isFinite(stats.ctimeMs) && stats.ctimeMs > 0
-        ? stats.ctimeMs
-        : stats.mtimeMs;
+    const createdMs = createdMsOf(stats);
     return {
       id: relPath,
       name: path.basename(relPath),
@@ -342,12 +432,19 @@ export function createImageService({
 
   // Indexes the read-only source folder: nothing is copied, only thumbnails
   // are generated into the data dir. `copied` is kept for API compatibility.
-  async function syncSourceToData() {
+  // With `thumbnails: false` (server startup) it only refreshes the file list;
+  // thumbnails are then built on first request instead.
+  async function syncSourceToData({ thumbnails: buildThumbnails = true } = {}) {
     const result = { scanned: 0, copied: 0, thumbnails: 0 };
     if (!existsSync(sourceDir)) {
       return result;
     }
     await migrateLegacyBlacklist();
+    if (!buildThumbnails) {
+      const files = await refreshImageList(sourceDir);
+      result.scanned = files.length;
+      return result;
+    }
     const removed = loadRemovedPaths();
     await forEachSourceImage(sourceDir, '', async (filePath, relPath) => {
       result.scanned += 1;
@@ -360,6 +457,7 @@ export function createImageService({
         console.warn(`Failed to create thumbnail for ${relPath}:`, err instanceof Error ? err.message : err);
       }
     });
+    await refreshImageList(sourceDir);
     return result;
   }
 
@@ -375,39 +473,91 @@ export function createImageService({
     return sharpModule;
   }
 
+  // Thumbnail jobs in flight, by relPath, so the background scan and an
+  // on-demand request never build the same thumbnail twice at once.
+  const thumbJobs = new Map();
+  let activeThumbJobs = 0;
+  const thumbQueue = [];
+
+  async function withThumbSlot(task) {
+    if (activeThumbJobs >= thumbConcurrency) {
+      // Wait for a running job to hand over its slot.
+      await new Promise((resolve) => thumbQueue.push(resolve));
+    } else {
+      activeThumbJobs += 1;
+    }
+    try {
+      return await task();
+    } finally {
+      const next = thumbQueue.shift();
+      if (next) next();
+      else activeThumbJobs -= 1;
+    }
+  }
+
+  function thumbPathFor(relPath) {
+    return path.join(thumbDir, `${relPath}.jpg`);
+  }
+
   async function ensureThumbnail(targetPath, relPath, sourceStat, result) {
-    const thumbPath = path.join(thumbDir, `${relPath}.jpg`);
-    await ensureDir(path.dirname(thumbPath));
-    let shouldGenerate = true;
+    const thumbPath = thumbPathFor(relPath);
     try {
       const thumbStat = await fs.stat(thumbPath);
-      if (thumbStat.mtimeMs >= sourceStat.mtimeMs) {
-        shouldGenerate = false;
-      }
+      if (thumbStat.mtimeMs >= sourceStat.mtimeMs) return;
     } catch {
-      shouldGenerate = true;
+      // missing: generate
     }
-    if (!shouldGenerate) return;
+    let job = thumbJobs.get(relPath);
+    if (!job) {
+      job = withThumbSlot(() => generateThumbnail(targetPath, thumbPath)).finally(() => {
+        thumbJobs.delete(relPath);
+      });
+      thumbJobs.set(relPath, job);
+    }
+    if (await job) result.thumbnails += 1;
+  }
+
+  async function generateThumbnail(targetPath, thumbPath) {
     const sharp = await getSharp();
-    if (!sharp) return;
+    if (!sharp) return false;
     let input = targetPath;
     if (isVideoFile(targetPath)) {
       // Videos: thumbnail from the first frame (needs ffmpeg; skipped without it).
-      if (!extractVideoFrame) return;
+      if (!extractVideoFrame) return false;
       input = await extractVideoFrame(targetPath);
-      if (!input) return;
+      if (!input) return false;
     }
-    await sharp(input)
-      .rotate()
-      .resize({
-        width: thumbMax,
-        height: thumbMax,
-        fit: 'inside',
-        withoutEnlargement: true
-      })
-      .jpeg({ quality: thumbQuality })
-      .toFile(thumbPath);
-    result.thumbnails += 1;
+    await ensureDir(path.dirname(thumbPath));
+    // Write then rename, so a half-written thumbnail is never served.
+    const tempPath = `${thumbPath}.${process.pid}.${Date.now()}.tmp.jpg`;
+    try {
+      await sharp(input)
+        .rotate()
+        .resize({
+          width: thumbMax,
+          height: thumbMax,
+          fit: 'inside',
+          withoutEnlargement: true
+        })
+        .jpeg({ quality: thumbQuality })
+        .toFile(tempPath);
+      await fs.rename(tempPath, thumbPath);
+    } catch (err) {
+      await fs.rm(tempPath, { force: true }).catch(() => {});
+      throw err;
+    }
+    return true;
+  }
+
+  // For GET /images/.thumbs/<relPath>.jpg: builds the thumbnail on first
+  // request. Returns its path, or null when none can be made.
+  async function getThumbnail(relPath) {
+    const sourcePath = resolveSourcePath(relPath);
+    if (!isMediaFile(sourcePath)) return null;
+    const stats = await fs.stat(sourcePath);
+    await ensureThumbnail(sourcePath, relPath, stats, { thumbnails: 0 });
+    const thumbPath = thumbPathFor(relPath);
+    return existsSync(thumbPath) ? thumbPath : null;
   }
 
   return {
@@ -426,6 +576,8 @@ export function createImageService({
     deleteImageByPath,
     deleteImagesByPath,
     syncSourceToData,
-    ensureThumbnail
+    ensureThumbnail,
+    getThumbnail,
+    refreshImageList
   };
 }

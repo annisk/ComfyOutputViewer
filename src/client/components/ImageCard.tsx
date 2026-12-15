@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Heart, EyeOff, Eye, Star, Check, Play } from 'lucide-react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, SyntheticEvent } from 'react';
 import type { ImageItem, TileFit } from '../types';
@@ -93,6 +93,12 @@ function ImageCard({
 
   const isVideo = image.mediaType === 'video';
   const fitClass = tileFit === 'contain' ? 'object-contain' : 'object-cover';
+  // Thumbnails are built on demand; when one can't be made for a video
+  // (no ffmpeg, unreadable file) fall back to letting the browser show a frame.
+  const [videoThumbFailed, setVideoThumbFailed] = useState(false);
+  useEffect(() => {
+    setVideoThumbFailed(false);
+  }, [image.thumbUrl]);
 
   return (
     <article
@@ -108,8 +114,8 @@ function ImageCard({
       onKeyDown={handleCardKeyDown}
       style={style}
     >
-      {isVideo && !image.thumbUrl ? (
-        // No server thumbnail (ffmpeg missing): let the browser show the first frame.
+      {isVideo && (!image.thumbUrl || videoThumbFailed) ? (
+        // No server thumbnail: let the browser show the first frame.
         <video
           src={`${image.url}#t=0.1`}
           data-loaded="false"
@@ -136,7 +142,11 @@ function ImageCard({
             handleImageLoad(event);
           }}
           onError={(event) => {
-            if (!image.thumbUrl || isVideo) return;
+            if (!image.thumbUrl) return;
+            if (isVideo) {
+              setVideoThumbFailed(true);
+              return;
+            }
             const target = event.currentTarget;
             target.dataset.loaded = 'true';
             target.onerror = null;

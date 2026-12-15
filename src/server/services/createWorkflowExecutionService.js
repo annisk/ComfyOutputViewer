@@ -12,7 +12,7 @@ export function createWorkflowExecutionService({
   hashFile,
   ensureDir,
   ensureThumbnail,
-  syncSourceToData,
+  refreshImageList,
   clearJobTransient,
   getBroadcastJobUpdate
 }) {
@@ -267,7 +267,10 @@ export function createWorkflowExecutionService({
       }
     }
 
-    await syncSourceToData();
+    // New outputs show up in the gallery after this rescan (no full thumbnail pass needed).
+    refreshImageList?.().catch((err) => {
+      console.warn('Failed to refresh the image list after a job:', err instanceof Error ? err.message : err);
+    });
     return recorded;
   }
 

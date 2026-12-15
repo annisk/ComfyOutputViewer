@@ -1,4 +1,7 @@
 import express from 'express';
+import fsPromises from 'node:fs/promises';
+import os from 'node:os';
+import nodePath from 'node:path';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { registerImageRoutes } from './registerImageRoutes.js';
@@ -53,6 +56,7 @@ function createDeps(overrides = {}) {
     readImageMetadataForPath: vi.fn(async () => ({ source: null, summary: null })),
     readEmbeddedWorkflowForPath: vi.fn(async () => null),
     saveWorkflowToComfy: vi.fn(async () => ({ ok: true, path: 'from-viewer/a.json' })),
+    getThumbnail: vi.fn(async () => null),
     ...overrides
   };
 }
@@ -251,6 +255,38 @@ describe('registerImageRoutes', () => {
 
     const missing = await request(app).post('/api/images/missing.png/send-to-comfy');
     expect(missing.status).toBe(404);
+  });
+
+  it('builds thumbnails on request and maps failures to status codes', async () => {
+    const dir = await fsPromises.mkdtemp(nodePath.join(os.tmpdir(), 'cov-thumb-route-'));
+    const thumbFile = nodePath.join(dir, 'a.png.jpg');
+    await fsPromises.writeFile(thumbFile, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    const getThumbnail = vi.fn(async (relPath) => {
+      if (relPath === 'sub dir/a.png') return thumbFile;
+      if (relPath === 'missing.png') {
+        const err = new Error('nope');
+        err.code = 'ENOENT';
+        throw err;
+      }
+      if (relPath === '../escape.png') throw new Error('Invalid path');
+      return null;
+    });
+    const app = express();
+    registerImageRoutes(app, createDeps({ getThumbnail }));
+
+    try {
+      const ok = await request(app).get('/images/.thumbs/sub%20dir/a.png.jpg');
+      expect(ok.status).toBe(200);
+      expect(ok.headers['content-type']).toContain('image/jpeg');
+      expect(getThumbnail).toHaveBeenCalledWith('sub dir/a.png');
+
+      expect((await request(app).get('/images/.thumbs/clip.webm.jpg')).status).toBe(404);
+      expect((await request(app).get('/images/.thumbs/missing.png.jpg')).status).toBe(404);
+      expect((await request(app).get('/images/.thumbs/a.png')).status).toBe(404);
+      expect((await request(app).get(`/images/.thumbs/${encodeURIComponent('../escape.png')}.jpg`)).status).toBe(400);
+    } finally {
+      await fsPromises.rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
