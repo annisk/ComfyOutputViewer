@@ -3,8 +3,9 @@ import { useOutletContext } from 'react-router-dom';
 import GalleryActionsController from './GalleryActionsController';
 import GalleryFiltersController from './GalleryFiltersController';
 import { useGalleryWorkspaceController } from './useGalleryWorkspaceController';
+import type { ImageLibrary } from '../../types';
 
-export default function GalleryWorkspace() {
+export default function GalleryWorkspace({ library = 'output' }: { library?: ImageLibrary }) {
   const { goHomeSignal } = useOutletContext<{ goHomeSignal: number }>();
 
   const {
@@ -37,7 +38,8 @@ export default function GalleryWorkspace() {
     maxColumns,
     untaggedCount,
     filteredImages,
-    selectedIndex,
+    modalIndex,
+    selectedTotal,
     selectedImage,
     selectedIdSet,
     selectedCount,
@@ -87,7 +89,7 @@ export default function GalleryWorkspace() {
     handleSelectImageWithOptions,
     handleUpdateTags,
     handleDeleteImage
-  } = useGalleryWorkspaceController({ goHomeSignal });
+  } = useGalleryWorkspaceController({ goHomeSignal, library });
 
   return (
     <div
@@ -182,11 +184,16 @@ export default function GalleryWorkspace() {
           focusedId,
           onSelectImage: handleSelectImageWithOptions,
           onToggleFavorite: handleToggleFavorite,
-          onToggleHidden: handleToggleHidden
+          onToggleHidden: handleToggleHidden,
+          emptyHint:
+            library === 'input' && !loading && data.images.length === 0 && data.sourceDir
+              ? `Nothing found in ${data.sourceDir}. Set COMFY_INPUT_DIR to your ComfyUI input folder.`
+              : undefined
         }}
         modalProps={{
           selectedImage,
-          selectedIndex,
+          selectedIndex: modalIndex,
+          selectedTotal,
           filteredImages,
           dataImages: data.images,
           selectedIdSet,

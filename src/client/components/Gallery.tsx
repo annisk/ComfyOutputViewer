@@ -17,6 +17,8 @@ type GalleryProps = {
   onSelectImage: (id: string, options?: { shiftKey?: boolean }) => void;
   onToggleFavorite: (image: ImageItem) => void;
   onToggleHidden: (image: ImageItem) => void;
+  // Extra line under "No images to show", e.g. which folder was read.
+  emptyHint?: string;
 };
 
 const Gallery = React.memo(
@@ -32,7 +34,8 @@ const Gallery = React.memo(
       focusedId,
       onSelectImage,
       onToggleFavorite,
-      onToggleHidden
+      onToggleHidden,
+      emptyHint
     },
     ref
   ) => {
@@ -141,6 +144,7 @@ const Gallery = React.memo(
           <div className="flex flex-col items-center justify-center gap-3 py-20 text-muted-foreground" aria-label="No images to display">
             <ImageOff className="h-12 w-12 opacity-40" />
             <p className="text-sm">No images to show</p>
+            {emptyHint && <p className="max-w-md px-4 text-center text-xs">{emptyHint}</p>}
           </div>
         )}
         {images.length > 0 && (

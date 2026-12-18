@@ -51,6 +51,8 @@ https://github.com/user-attachments/assets/2c972fed-431e-44f6-a219-5bce8feea43d
 - Bulk auto-tag from prompt metadata with review-and-edit modal before apply.
 - Fast thumbnail browsing with detail modal zoom/pan and mobile-friendly navigation.
 - Slideshow mode based on current filters/sort.
+- Every image has its own link: opening one changes the address to `/view/<path>` (e.g. `/view/2026-01-05/ComfyUI_00001_.png`). Bookmark it, share it on your network, or reload; the browser's back button closes the viewer.
+- **Inputs** tab: browse ComfyUI's input folder (`COMFY_INPUT_DIR`) with the same grid, viewer, tags and favorites. Its images link as `/inputs/view/<path>`.
 - **Send to ComfyUI**: save the workflow embedded in an image or video into ComfyUI's saved workflows and open ComfyUI in a new tab (see [Open in ComfyUI](#open-in-comfyui)).
 
 ### Workflows
@@ -197,6 +199,7 @@ Configure via environment variables or `.env`:
 |---|---|---|
 | `COMFY_OUTPUT_DIR` | `/var/lib/comfyui/output` | ComfyUI output folder. Images are read and served directly from here; the app never writes to it. |
 | `OUTPUT_DIR` | n/a | Legacy alias for `COMFY_OUTPUT_DIR`. |
+| `COMFY_INPUT_DIR` | `input` next to `COMFY_OUTPUT_DIR` | ComfyUI input folder, shown in the **Inputs** tab. Read-only like the output folder. |
 | `DATA_DIR` | `~/comfy_viewer/data` | Thumbnails, sqlite db, workflow files and uploaded inputs. Removing an image hides it from the library; the original file stays in `COMFY_OUTPUT_DIR`. |
 | `COMFY_API_URL` | `http://127.0.0.1:8188` | ComfyUI API base URL. |
 | `COMFY_CLIENT_ID` | auto-generated | Optional ComfyUI websocket client id override. |
@@ -229,18 +232,21 @@ In the image/video viewer, the workflow button (or the **O** key) sends that fil
 
 ### Image + metadata endpoints
 
-- `GET /api/images`
+- `GET /api/images` (`?source=input` lists the ComfyUI input folder; its ids start with `@input/`)
 - `POST /api/favorite`
 - `POST /api/hidden`
 - `POST /api/tags`
 - `POST /api/delete`
 - `POST /api/delete/bulk`
 - `POST /api/prompts/bulk`
-- `POST /api/sync`
+- `POST /api/sync` (`?source=input` rescans the input folder)
 - `GET /api/images/:path/prompt`
 - `GET /api/images/:path/metadata` (embedded generation metadata)
 - `GET /api/images/:path/workflow` (embedded workflow as `{ format: 'ui' | 'api', name, workflow }`)
 - `POST /api/images/:path/send-to-comfy` (save the embedded workflow into ComfyUI's saved workflows; returns `{ ok, path }`)
+- `GET /images/<path>` and `GET /input-images/<path>`: the original files from the output and input folders (thumbnails under `/.thumbs/<path>.jpg`).
+
+Viewer pages (open the app with that image shown): `/view/<path>` for outputs, `/inputs/view/<path>` for inputs.
 
 ### Workflow + jobs endpoints
 

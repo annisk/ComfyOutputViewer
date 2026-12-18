@@ -45,11 +45,20 @@ const IMAGE_EXTENSIONS = new Set([
 const SOURCE_DIR = resolveDir(
   process.env.COMFY_OUTPUT_DIR || process.env.OUTPUT_DIR || DEFAULT_OUTPUT_DIR
 );
+// ComfyUI's input folder, shown in the Inputs tab. Defaults to the `input`
+// folder next to the output folder (the standard ComfyUI layout).
+const INPUT_DIR = resolveDir(
+  process.env.COMFY_INPUT_DIR || process.env.INPUT_DIR || path.join(path.dirname(SOURCE_DIR), 'input')
+);
+// Input-folder items get ids with this prefix (`@input/<path>`), so favorites,
+// tags and removals never collide with output paths.
+const INPUT_ID_PREFIX = '@input/';
 const DATA_DIR = resolveDir(process.env.DATA_DIR || DEFAULT_DATA_DIR);
 const COMFY_API_URL = process.env.COMFY_API_URL || DEFAULT_COMFY_API_URL;
 const COMFY_CLIENT_ID =
   process.env.COMFY_CLIENT_ID || `comfy-viewer-${os.hostname()}-${process.pid}`;
 const THUMB_DIR = path.join(DATA_DIR, '.thumbs');
+const INPUT_THUMB_DIR = path.join(DATA_DIR, '.thumbs-input');
 const INPUTS_DIR = path.join(DATA_DIR, 'inputs');
 const LEGACY_DB_PATH = path.join(DATA_DIR, '.comfy_viewer.json');
 const DB_PATH = path.join(DATA_DIR, '.comfy_viewer.sqlite');
@@ -90,6 +99,7 @@ app.use(express.json({ limit: '1mb' }));
 
 await fs.mkdir(DATA_DIR, { recursive: true });
 await fs.mkdir(THUMB_DIR, { recursive: true });
+await fs.mkdir(INPUT_THUMB_DIR, { recursive: true });
 await fs.mkdir(INPUTS_DIR, { recursive: true });
 const { statements, runTransaction } = createDatabase(DB_PATH);
 const metadataRepository = createMetadataRepository({
@@ -117,7 +127,7 @@ const {
   normalizeTags,
   normalizeRating
 } = metadataRepository;
-const imageService = createImageService({
+const imageServiceOptions = {
   path,
   fs,
   createHash,
@@ -128,8 +138,6 @@ const imageService = createImageService({
   extractVideoFrame,
   hideVideoPreviews: HIDE_VIDEO_PREVIEWS,
   dataDir: DATA_DIR,
-  sourceDir: SOURCE_DIR,
-  thumbDir: THUMB_DIR,
   inputsDir: INPUTS_DIR,
   thumbMax: THUMB_MAX,
   thumbQuality: THUMB_QUALITY,
@@ -138,25 +146,66 @@ const imageService = createImageService({
   isHashBlacklisted,
   listCacheMs: Number(process.env.LIST_CACHE_MS || 10000),
   thumbConcurrency: Math.max(1, Number(process.env.THUMB_CONCURRENCY) || Math.min(4, os.cpus().length || 1))
+};
+const imageService = createImageService({
+  ...imageServiceOptions,
+  sourceDir: SOURCE_DIR,
+  thumbDir: THUMB_DIR
 });
+// The ComfyUI input folder: read-only like the output folder, own thumbnails.
+const inputImageService = createImageService({
+  ...imageServiceOptions,
+  sourceDir: INPUT_DIR,
+  thumbDir: INPUT_THUMB_DIR,
+  idPrefix: INPUT_ID_PREFIX,
+  urlBase: '/input-images',
+  legacyMigration: false
+});
+const imageLibraries = {
+  output: { service: imageService, dir: SOURCE_DIR },
+  input: { service: inputImageService, dir: INPUT_DIR }
+};
+
+// Maps an image id to the folder it lives in and its path inside that folder.
+function resolveLibraryId(id) {
+  if (typeof id === 'string' && id.startsWith(INPUT_ID_PREFIX)) {
+    return { library: imageLibraries.input, relPath: id.slice(INPUT_ID_PREFIX.length) };
+  }
+  return { library: imageLibraries.output, relPath: id };
+}
+
+function resolveLibraryFilePath(id) {
+  const { library, relPath } = resolveLibraryId(id);
+  return library.service.resolveImagePath(relPath);
+}
 const {
   ensureDir,
   resolveImageExtension,
   findExistingInputByHash,
-  listImages,
   getThumbUrl,
-  buildImageItem,
   resolveDataPath,
   resolveImagePath,
   removeFileIfExists,
   hashFile,
-  deleteImageByPath,
-  deleteImagesByPath,
-  syncSourceToData,
   ensureThumbnail,
-  getThumbnail,
   refreshImageList
 } = imageService;
+
+async function deleteImageById(id) {
+  const { library, relPath } = resolveLibraryId(id);
+  return library.service.deleteImageByPath(relPath);
+}
+
+async function deleteImagesById(ids) {
+  const total = { ok: true, deleted: 0, blacklisted: 0 };
+  for (const id of ids) {
+    if (typeof id !== 'string' || !id) continue;
+    const result = await deleteImageById(id);
+    total.deleted += result.deleted;
+    total.blacklisted += result.blacklisted;
+  }
+  return total;
+}
 const comfyRuntimeService = createComfyRuntimeService({
   comfyApiUrl: COMFY_API_URL,
   comfyClientId: COMFY_CLIENT_ID,
@@ -227,6 +276,15 @@ registerImageRoutes(app, {
   express,
   DATA_DIR,
   SOURCE_DIR,
+  listImages: imageService.listImages,
+  syncSourceToData: imageService.syncSourceToData,
+  getThumbnail: imageService.getThumbnail,
+  inputLibrary: {
+    dir: INPUT_DIR,
+    listImages: inputImageService.listImages,
+    syncSourceToData: inputImageService.syncSourceToData,
+    getThumbnail: inputImageService.getThumbnail
+  },
   statements,
   path,
   fs,
@@ -238,7 +296,6 @@ registerImageRoutes(app, {
   MAX_INPUT_UPLOAD_BYTES,
   INPUTS_DIR,
   loadMetadata,
-  listImages,
   setFavorite,
   setBulkFavorite,
   setHidden,
@@ -249,20 +306,21 @@ registerImageRoutes(app, {
   setTagsForPath,
   normalizeTags,
   setBulkTags,
-  deleteImageByPath,
-  deleteImagesByPath,
-  syncSourceToData,
-  getThumbnail,
-  buildImageItem,
+  deleteImageByPath: deleteImageById,
+  deleteImagesByPath: deleteImagesById,
+  buildImageItem: (id, metadata) => {
+    const { library, relPath } = resolveLibraryId(id);
+    return library.service.buildImageItem(relPath, metadata);
+  },
   removeFileIfExists,
   findExistingInputByHash,
   resolveImageExtension,
-  readImageMetadataForPath: (relPath) => readImageMetadata(resolveImagePath(relPath)),
-  readEmbeddedWorkflowForPath: (relPath) => readEmbeddedWorkflow(resolveImagePath(relPath)),
+  readImageMetadataForPath: (id) => readImageMetadata(resolveLibraryFilePath(id)),
+  readEmbeddedWorkflowForPath: (id) => readEmbeddedWorkflow(resolveLibraryFilePath(id)),
   saveWorkflowToComfy: createComfyWorkflowSaver({
     comfyApiUrl: COMFY_API_URL,
     folder: process.env.COMFY_WORKFLOW_FOLDER,
-    readWorkflow: (relPath) => readEmbeddedWorkflow(resolveImagePath(relPath))
+    readWorkflow: (id) => readEmbeddedWorkflow(resolveLibraryFilePath(id))
   })
 });
 
@@ -444,8 +502,11 @@ if (isProd) {
 
 if (Number.isFinite(SYNC_INTERVAL_MS) && SYNC_INTERVAL_MS > 0) {
   setInterval(() => {
-    syncSourceToData().catch((err) => {
+    imageService.syncSourceToData().catch((err) => {
       console.error('Auto-sync failed:', err);
+    });
+    inputImageService.syncSourceToData().catch((err) => {
+      console.error('Auto-sync of the input folder failed:', err);
     });
   }, SYNC_INTERVAL_MS);
 }
@@ -453,6 +514,7 @@ if (Number.isFinite(SYNC_INTERVAL_MS) && SYNC_INTERVAL_MS > 0) {
 server.listen(port, '0.0.0.0', () => {
   console.log(`Server running on http://0.0.0.0:${port}`);
   console.log(`Source dir: ${SOURCE_DIR}`);
+  console.log(`Input dir: ${INPUT_DIR}${existsSync(INPUT_DIR) ? '' : ' (not found; the Inputs tab will be empty)'}`);
   console.log(`Data dir: ${DATA_DIR}`);
 });
 
@@ -460,13 +522,16 @@ server.listen(port, '0.0.0.0', () => {
 // Thumbnails are built on first request, not all up front.
 console.log('Scanning output folder in the background…');
 const startupScanStarted = Date.now();
-syncSourceToData({ thumbnails: false })
+imageService.syncSourceToData({ thumbnails: false })
   .then((result) => {
     console.log(`Output folder scanned: ${result.scanned} files in ${((Date.now() - startupScanStarted) / 1000).toFixed(1)}s`);
   })
   .catch((err) => {
     console.error('Startup scan of the output folder failed:', err);
   });
+inputImageService.syncSourceToData({ thumbnails: false }).catch((err) => {
+  console.error('Startup scan of the input folder failed:', err);
+});
 resumeGeneratingJobs().catch((err) => {
   console.warn('Failed to resume in-progress jobs:', err);
 });

@@ -14,6 +14,9 @@ export type ImageItem = {
   size: number;
 };
 
+// Which folder a gallery shows: ComfyUI's output folder or its input folder.
+export type ImageLibrary = 'output' | 'input';
+
 export type ApiResponse = {
   images: ImageItem[];
   sourceDir: string;

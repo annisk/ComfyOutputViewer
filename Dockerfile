@@ -36,6 +36,7 @@ RUN if [ "$INSTALL_FFMPEG" = "true" ]; then \
 ENV NODE_ENV=production \
     SERVER_PORT=8008 \
     COMFY_OUTPUT_DIR=/comfy/output \
+    COMFY_INPUT_DIR=/comfy/input \
     DATA_DIR=/data \
     COMFY_API_URL=http://host.docker.internal:8188
 
@@ -45,7 +46,7 @@ COPY package.json ./
 COPY src/server ./src/server
 COPY scripts/start-production.mjs ./scripts/start-production.mjs
 
-RUN mkdir -p /data /comfy/output && chown -R node:node /data
+RUN mkdir -p /data /comfy/output /comfy/input && chown -R node:node /data
 
 USER node
 EXPOSE 8008

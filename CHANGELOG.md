@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.0] - 2026-12-17
+
+### Added
+- Every image and video has its own viewer URL: `/view/<path>` for the output folder and `/inputs/view/<path>` for the input folder. Opening an image updates the address bar, prev/next replace it, the browser's back button closes the viewer, and loading a viewer URL directly (bookmark, shared link, reload) opens that image. An image outside the current filters, or not yet in the cached file list, is still shown; an unknown path returns to the grid with a message. The tab title shows the open image's name.
+- **Inputs** tab: browses ComfyUI's input folder with the same grid, viewer, tags, favorites, ratings and removal. Configure it with `COMFY_INPUT_DIR` (default: the `input` folder next to `COMFY_OUTPUT_DIR`). The folder is read-only; its files are served at `/input-images/<path>`, with thumbnails in `DATA_DIR/.thumbs-input`. Input items have ids prefixed with `@input/`, so their metadata never collides with output paths.
+- `GET /api/images?source=input` and `POST /api/sync?source=input` for the input folder. The per-image endpoints (`/api/images/:path/...`, delete, favorites, tags) accept `@input/` ids.
+- Docker: the compose file mounts `${COMFY_INPUT_DIR:-/var/lib/comfyui/input}` read-only at `/comfy/input`. Nix module: new `inputDir` option.
+
+### Fixed
+- File and thumbnail URLs now escape `#`, `?` and `%` in file names, so images with those characters load.
+
 ## [0.9.35] - 2026-02-11
 
 ### Added

@@ -13,7 +13,16 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <BrowserRouter>
         <Routes>
           <Route element={<App />}>
-            <Route index element={<GalleryPage />} />
+            {/* The gallery stays mounted while its viewer URL changes
+                (/view/<path>), so scroll position and filters survive. */}
+            <Route element={<GalleryPage key="output" library="output" />}>
+              <Route index element={null} />
+              <Route path="view/*" element={null} />
+            </Route>
+            <Route path="inputs" element={<GalleryPage key="input" library="input" />}>
+              <Route index element={null} />
+              <Route path="view/*" element={null} />
+            </Route>
             <Route path="workflows" element={<WorkflowsPage />} />
             <Route path="workflows/:workflowId" element={<WorkflowsPage />} />
           </Route>

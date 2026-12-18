@@ -16,6 +16,7 @@ services:
     environment:
       SERVER_PORT: 8008
       COMFY_OUTPUT_DIR: /comfy/output
+      COMFY_INPUT_DIR: /comfy/input
       DATA_DIR: /data
       # ComfyUI running on the Docker host by default; point at another host/container if needed.
       COMFY_API_URL: ${COMFY_API_URL:-http://host.docker.internal:8188}
@@ -28,6 +29,8 @@ services:
       # ComfyUI output folder. The app reads images and videos straight from here and never
       # writes to it; `:ro` makes the mount read-only as an extra safeguard.
       - ${COMFY_OUTPUT_DIR:-/var/lib/comfyui/output}:/comfy/output:ro
+      # ComfyUI input folder, shown in the Inputs tab. Also read-only.
+      - ${COMFY_INPUT_DIR:-/var/lib/comfyui/input}:/comfy/input:ro
       # App data: thumbnails, SQLite DB, workflows, uploaded inputs (no image copies).
       - ${DATA_DIR:-./data}:/data
     extra_hosts:

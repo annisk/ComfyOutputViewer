@@ -31,7 +31,7 @@ describe('createImageService', () => {
     tempRoots.length = 0;
   });
 
-  async function makeService({ isHashBlacklisted = () => false, hasBlacklist = false, extractVideoFrame = null, hideVideoPreviews = true, listCacheMs = 0 } = {}) {
+  async function makeService({ isHashBlacklisted = () => false, hasBlacklist = false, extractVideoFrame = null, hideVideoPreviews = true, listCacheMs = 0, serviceOptions = {} } = {}) {
     const root = await createTempDir('cov-image-service-');
     tempRoots.push(root);
     const sourceDir = path.join(root, 'source');
@@ -81,7 +81,8 @@ describe('createImageService', () => {
       statements,
       addHashToBlacklist,
       isHashBlacklisted,
-      listCacheMs
+      listCacheMs,
+      ...serviceOptions
     });
 
     return { root, sourceDir, dataDir, thumbDir, inputsDir, statements, addHashToBlacklist, service };
@@ -126,6 +127,63 @@ describe('createImageService', () => {
       tags: ['portrait']
     });
     expect(result.images[0].thumbUrl).toBe('/images/.thumbs/nested/photo.png.jpg');
+  });
+
+  it('prefixes ids and serves under its own URL when indexing a second folder', async () => {
+    const { service, sourceDir, dataDir, statements } = await makeService({
+      serviceOptions: { idPrefix: '@input/', urlBase: '/input-images', legacyMigration: false }
+    });
+    await writeImage(path.join(sourceDir, 'masks', 'pose.png'));
+    await writeImage(path.join(sourceDir, 'other.png'));
+    // A data-dir file with the same relative path must never be touched.
+    await writeImage(path.join(dataDir, 'other.png'));
+    const metadata = {
+      favorites: new Map([['@input/masks/pose.png', true], ['masks/pose.png', true]]),
+      hidden: new Map(),
+      ratings: new Map([['masks/pose.png', 4]]),
+      tagsByPath: new Map([['@input/masks/pose.png', ['pose']]])
+    };
+
+    const listed = await service.listImages(sourceDir, metadata);
+    const pose = listed.images.find((image) => image.name === 'pose.png');
+    expect(pose).toMatchObject({
+      id: '@input/masks/pose.png',
+      url: '/input-images/masks/pose.png',
+      thumbUrl: '/input-images/.thumbs/masks/pose.png.jpg',
+      favorite: true,
+      rating: 0,
+      tags: ['pose']
+    });
+    await expect(service.buildImageItem('masks/pose.png', metadata)).resolves.toMatchObject({
+      id: '@input/masks/pose.png',
+      url: '/input-images/masks/pose.png'
+    });
+
+    await service.deleteImageByPath('other.png');
+    expect(statements.upsertRemovedPath.run).toHaveBeenCalledWith(
+      '@input/other.png',
+      expect.any(String),
+      PNG_1X1.length,
+      expect.any(Number),
+      expect.any(Number)
+    );
+    expect(statements.deleteMeta.run).toHaveBeenCalledWith('@input/other.png');
+    expect(existsSync(path.join(dataDir, 'other.png'))).toBe(true);
+    expect(existsSync(path.join(sourceDir, 'other.png'))).toBe(true);
+    const afterRemoval = await service.listImages(sourceDir, metadata);
+    expect(afterRemoval.images.map((image) => image.id)).toEqual(['@input/masks/pose.png']);
+  });
+
+  it('escapes #, ? and % in file and thumbnail URLs', async () => {
+    const { service, sourceDir } = await makeService();
+    await writeImage(path.join(sourceDir, 'sub dir', 'take #2?50%.png'));
+    const metadata = { favorites: new Map(), hidden: new Map(), ratings: new Map(), tagsByPath: new Map() };
+
+    const { images } = await service.listImages(sourceDir, metadata);
+
+    expect(images[0].id).toBe('sub dir/take #2?50%.png');
+    expect(images[0].url).toBe('/images/sub%20dir/take%20%232%3F50%25.png');
+    expect(images[0].thumbUrl).toBe('/images/.thumbs/sub%20dir/take%20%232%3F50%25.png.jpg');
   });
 
   it('removes an image from the library without touching the source file', async () => {

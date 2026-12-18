@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useTags } from '../../contexts/TagsContext';
 import { useElementSize } from '../../hooks/useElementSize';
 import { useLocalStorageState } from '../../hooks/useLocalStorageState';
@@ -28,6 +29,11 @@ import { clamp, filterImages, sortImages } from '../../utils/images';
 import { toggleSelectionWithRange } from '../../utils/selection';
 import { normalizeTagInput, normalizeTags } from '../../utils/tags';
 import {
+  LIBRARY_BASE_PATH,
+  buildImageViewPath,
+  parseImageViewPath
+} from '../../utils/libraryRoutes';
+import {
   booleanSerializer,
   enumSerializer,
   numberSerializer,
@@ -39,6 +45,7 @@ import {
   type ActiveTool,
   type ApiResponse,
   type ImageItem,
+  type ImageLibrary,
   type ModalTool,
   type SlideshowSettings,
   type SortMode,
@@ -74,7 +81,18 @@ const tileFitSerializer: StorageSerializer<TileFit> = {
 
 const sortSerializer = enumSerializer<SortMode>(DEFAULT_SORT, SORT_MODES);
 
-export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: number }) {
+const LIBRARY_FOLDER_LABEL: Record<ImageLibrary, string> = {
+  output: 'output folder',
+  input: 'input folder'
+};
+
+export function useGalleryWorkspaceController({
+  goHomeSignal,
+  library = 'output'
+}: {
+  goHomeSignal: number;
+  library?: ImageLibrary;
+}) {
   const { tagCounts, availableTags, updateFromImages } = useTags();
   const [data, setData] = useState<ApiResponse>(emptyData);
   const [loading, setLoading] = useState(true);
@@ -93,7 +111,54 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
     5,
     numberSerializer(5, { min: 0, max: 5, round: true })
   );
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // The open image comes from the URL (/view/<path>, /inputs/view/<path>), so
+  // every image has its own link and the browser's back button closes the viewer.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const selectedId = useMemo(
+    () => parseImageViewPath(library, location.pathname),
+    [library, location.pathname]
+  );
+  // True when the viewer was opened from the grid (a history entry was pushed),
+  // so closing can go back instead of adding another entry.
+  const openedFromGallery = Boolean(
+    (location.state as { fromGallery?: boolean } | null)?.fromGallery
+  );
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const openedFromGalleryRef = useRef(openedFromGallery);
+  openedFromGalleryRef.current = openedFromGallery;
+  // Set while a history.back() is in flight, so a second close can't go back twice.
+  const closingRef = useRef(false);
+  useEffect(() => {
+    closingRef.current = false;
+  }, [location.key]);
+
+  const setSelectedId = useCallback(
+    (imageId: string | null) => {
+      const currentId = selectedIdRef.current;
+      if (imageId) {
+        if (imageId === currentId) return;
+        navigate(buildImageViewPath(imageId), {
+          // Stepping between images replaces the entry; opening one adds an entry.
+          replace: Boolean(currentId),
+          state: { fromGallery: currentId ? openedFromGalleryRef.current : true }
+        });
+        return;
+      }
+      if (!currentId || closingRef.current) return;
+      if (openedFromGalleryRef.current) {
+        closingRef.current = true;
+        navigate(-1);
+      } else {
+        navigate(LIBRARY_BASE_PATH[library], { replace: true });
+      }
+    },
+    [library, navigate]
+  );
+  // An image opened by link that isn't in the loaded list yet (e.g. created
+  // after the server's last folder scan) is fetched on its own.
+  const [linkedImage, setLinkedImage] = useState<ImageItem | null>(null);
   const [multiSelect, setMultiSelect] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
@@ -121,7 +186,9 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
     try {
       setLoading(true);
       setError(null);
-      const response = await api<ApiResponse>('/api/images');
+      const response = await api<ApiResponse>(
+        library === 'input' ? '/api/images?source=input' : '/api/images'
+      );
       setData({
         ...response,
         images: response.images.map((image) => ({
@@ -135,7 +202,7 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [library]);
 
   const handleApiFailure = useCallback(
     async (err: unknown, fallback: string) => {
@@ -198,7 +265,17 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
   const selectedIndex = selectedId
     ? filteredImages.findIndex((image) => image.id === selectedId)
     : -1;
-  const selectedImage = selectedIndex >= 0 ? filteredImages[selectedIndex] : null;
+  // An image opened by link can be outside the current filters (hidden, other
+  // tags) or missing from the list; it is still shown, on its own.
+  const selectedImage =
+    selectedIndex >= 0
+      ? filteredImages[selectedIndex]
+      : selectedId
+        ? data.images.find((image) => image.id === selectedId) ??
+          (linkedImage?.id === selectedId ? linkedImage : null)
+        : null;
+  const selectedTotal = selectedIndex >= 0 ? filteredImages.length : 1;
+  const modalIndex = selectedIndex >= 0 ? selectedIndex : 0;
 
   const isDesktop = useMediaQuery('(pointer: fine)');
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -210,12 +287,41 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
   focusedIdRef.current = focusedId;
   const effectiveColumnsRef = useRef(0);
 
+  // Opened by link but not in the list: look the image up; if it doesn't
+  // exist, go back to the grid.
   useEffect(() => {
-    if (!selectedId) return;
-    if (filteredImages.some((image) => image.id === selectedId)) return;
-    setSelectedId(null);
-    setModalTool(null);
-  }, [filteredImages, selectedId]);
+    if (!selectedId || loading) return;
+    if (data.images.some((image) => image.id === selectedId)) return;
+    if (linkedImage?.id === selectedId) return;
+    let cancelled = false;
+    api<ImageItem>(`/api/images/${encodeURIComponent(selectedId)}`)
+      .then((image) => {
+        if (cancelled) return;
+        setLinkedImage({
+          ...image,
+          tags: normalizeTags(image.tags),
+          rating: Number.isFinite(image.rating) ? clamp(Math.round(image.rating), 0, 5) : 0
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setError('That image was not found. It may have been moved, renamed or removed.');
+        navigate(LIBRARY_BASE_PATH[library], { replace: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [data.images, library, linkedImage, loading, navigate, selectedId]);
+
+  // Tab title shows the open image, so bookmarks and history entries are readable.
+  useEffect(() => {
+    if (!selectedImage) return;
+    const previousTitle = document.title;
+    document.title = `${selectedImage.name} · ComfyUI Viewer`;
+    return () => {
+      document.title = previousTitle;
+    };
+  }, [selectedImage?.name]);
 
   useEffect(() => {
     if (selectedId) {
@@ -272,7 +378,7 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isDesktop, selectedImage]);
+  }, [isDesktop, selectedImage, setSelectedId]);
 
   useEffect(() => {
     if (!multiSelect) {
@@ -392,15 +498,13 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
   }, [goHomeSignal, handleGoHome]);
 
   const handleToggleMultiSelect = useCallback(() => {
-    setMultiSelect((prev) => {
-      const next = !prev;
-      if (next) {
-        setSelectedId(null);
-        setActiveTool(null);
-      }
-      return next;
-    });
-  }, []);
+    const next = !multiSelect;
+    setMultiSelect(next);
+    if (next) {
+      setSelectedId(null);
+      setActiveTool(null);
+    }
+  }, [multiSelect, setSelectedId]);
 
   const handleToggleSelectedId = useCallback(
     (imageId: string, options?: { shiftKey?: boolean }) => {
@@ -442,7 +546,7 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
 
   const handleDeleteImage = useCallback(async (image: ImageItem) => {
     const confirmed = window.confirm(
-      `Remove "${image.name}" from the library? The original file in the ComfyUI output folder is not deleted.`
+      `Remove "${image.name}" from the library? The original file in the ComfyUI ${LIBRARY_FOLDER_LABEL[library]} is not deleted.`
     );
     if (!confirmed) return;
     setSelectedId(null);
@@ -458,7 +562,7 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
     } catch (err) {
       await handleApiFailure(err, 'Failed to delete image');
     }
-  }, [handleApiFailure]);
+  }, [handleApiFailure, library, setSelectedId]);
 
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedCount = selectedIds.length;
@@ -587,27 +691,30 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
 
   const handleSync = useCallback(async () => {
     try {
-      setStatus('Scanning output folder...');
-      const result = await api<SyncResponse>('/api/sync', { method: 'POST' });
+      setStatus(`Scanning ${LIBRARY_FOLDER_LABEL[library]}...`);
+      const result = await api<SyncResponse>(
+        library === 'input' ? '/api/sync?source=input' : '/api/sync',
+        { method: 'POST' }
+      );
       const thumbText = typeof result.thumbnails === 'number' ? `, ${result.thumbnails} thumbs` : '';
       setStatus(`Scanned ${result.scanned} images${thumbText ? ` (${thumbText.slice(2)} created)` : ''}.`);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to sync');
     }
-  }, [refresh]);
+  }, [library, refresh]);
 
   const movePrev = useCallback(() => {
     if (!filteredImages.length || selectedIndex < 0) return;
     const nextIndex = (selectedIndex - 1 + filteredImages.length) % filteredImages.length;
     setSelectedId(filteredImages[nextIndex].id);
-  }, [filteredImages, selectedIndex]);
+  }, [filteredImages, selectedIndex, setSelectedId]);
 
   const moveNext = useCallback(() => {
     if (!filteredImages.length || selectedIndex < 0) return;
     const nextIndex = (selectedIndex + 1) % filteredImages.length;
     setSelectedId(filteredImages[nextIndex].id);
-  }, [filteredImages, selectedIndex]);
+  }, [filteredImages, selectedIndex, setSelectedId]);
 
   const toggleTool = useCallback((tool: ToolPanel) => {
     setActiveTool((current) => (current === tool ? null : tool));
@@ -677,7 +784,7 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
         setSelectedId(imageId);
       }
     },
-    [handleToggleSelectedId, multiSelect]
+    [handleToggleSelectedId, multiSelect, setSelectedId]
   );
 
   return {
@@ -714,6 +821,8 @@ export function useGalleryWorkspaceController({ goHomeSignal }: { goHomeSignal: 
     untaggedCount,
     filteredImages,
     selectedIndex,
+    modalIndex,
+    selectedTotal,
     selectedImage,
     selectedIdSet,
     selectedCount,

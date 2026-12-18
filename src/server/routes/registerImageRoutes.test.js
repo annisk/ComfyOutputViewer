@@ -288,5 +288,54 @@ describe('registerImageRoutes', () => {
       await fsPromises.rm(dir, { recursive: true, force: true });
     }
   });
-});
 
+  it('lists, syncs and serves the input folder with ?source=input', async () => {
+    const dir = await fsPromises.mkdtemp(nodePath.join(os.tmpdir(), 'cov-input-route-'));
+    await fsPromises.writeFile(nodePath.join(dir, 'pose.png'), Buffer.from([1, 2, 3]));
+    const thumbFile = nodePath.join(dir, 'thumb.jpg');
+    await fsPromises.writeFile(thumbFile, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    const inputLibrary = {
+      dir,
+      listImages: vi.fn(async () => ({ images: [{ id: '@input/pose.png' }] })),
+      syncSourceToData: vi.fn(async () => ({ scanned: 1, copied: 0, thumbnails: 0 })),
+      getThumbnail: vi.fn(async (relPath) => (relPath === 'pose.png' ? thumbFile : null))
+    };
+    const deps = createDeps({ inputLibrary });
+    const app = express();
+    app.use(express.json());
+    registerImageRoutes(app, deps);
+
+    try {
+      const listed = await request(app).get('/api/images?source=input');
+      expect(listed.status).toBe(200);
+      expect(listed.body).toMatchObject({ images: [{ id: '@input/pose.png' }], sourceDir: dir });
+      expect(inputLibrary.listImages).toHaveBeenCalledWith(dir, expect.any(Object));
+      expect(deps.listImages).not.toHaveBeenCalled();
+
+      const outputs = await request(app).get('/api/images');
+      expect(outputs.body.sourceDir).toBe('/tmp/source');
+      expect(deps.listImages).toHaveBeenCalledTimes(1);
+
+      const synced = await request(app).post('/api/sync?source=input');
+      expect(synced.status).toBe(200);
+      expect(inputLibrary.syncSourceToData).toHaveBeenCalledTimes(1);
+      expect(deps.syncSourceToData).not.toHaveBeenCalled();
+
+      const file = await request(app).get('/input-images/pose.png');
+      expect(file.status).toBe(200);
+
+      const thumb = await request(app).get('/input-images/.thumbs/pose.png.jpg');
+      expect(thumb.status).toBe(200);
+      expect(inputLibrary.getThumbnail).toHaveBeenCalledWith('pose.png');
+    } finally {
+      await fsPromises.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('answers 404 for the input folder when none is configured', async () => {
+    const app = express();
+    registerImageRoutes(app, createDeps());
+    expect((await request(app).get('/api/images?source=input')).status).toBe(404);
+    expect((await request(app).post('/api/sync?source=input')).status).toBe(404);
+  });
+});

@@ -46,20 +46,21 @@ Responsibilities:
 
 Important paths/config:
 - `COMFY_OUTPUT_DIR` or `OUTPUT_DIR`: source folder to sync from.
+- `COMFY_INPUT_DIR` or `INPUT_DIR`: ComfyUI input folder shown in the Inputs tab (default: `input` next to the output folder). Indexed by a second `createImageService` instance (`idPrefix: '@input/'`, `urlBase: '/input-images'`, thumbnails in `.thumbs-input`); `src/server/index.js` dispatches per-image routes by id prefix (`resolveLibraryId`).
 - `DATA_DIR`: local data folder for images, thumbnails, and DB.
 - `COMFY_API_URL`: ComfyUI server URL (default: http://127.0.0.1:8188).
 - Thumbnails are stored in `.thumbs` under the data dir.
 - DB stored at `.comfy_viewer.sqlite` (legacy `.comfy_viewer.json` migrates on boot).
 
 API endpoints:
-- `GET /api/images` -> `{ images, sourceDir, dataDir }`
+- `GET /api/images` -> `{ images, sourceDir, dataDir }` (`?source=input` for the input folder)
 - `POST /api/favorite` -> `{ path, value }`
 - `POST /api/hidden` -> `{ path, value }`
 - `POST /api/tags` -> `{ path, tags }`
 - `POST /api/delete` -> `{ path }`
 - `POST /api/delete/bulk` -> `{ paths }`
 - `POST /api/prompts/bulk` -> `{ paths }` returns `{ prompts: { [path]: promptData } }`
-- `POST /api/sync` -> `{ scanned, copied, thumbnails? }`
+- `POST /api/sync` -> `{ scanned, copied, thumbnails? }` (`?source=input` for the input folder)
 - `GET /api/workflows` -> list all workflows
 - `POST /api/workflows` -> create workflow with inputs
 - `GET /api/workflows/:id` -> get workflow with inputs and jobs
@@ -83,11 +84,13 @@ MCP endpoints (Model Context Protocol):
 
 ### Client (Vite + React)
 Entry: `src/client/main.tsx` (React Router setup), `src/client/App.tsx` (layout shell)
-Pages: `src/client/pages/GalleryPage.tsx`, `src/client/pages/WorkflowsPage.tsx`
+Pages: `src/client/pages/GalleryPage.tsx` (takes `library: 'output' | 'input'`), `src/client/pages/WorkflowsPage.tsx`
+Routes: `/` and `/view/<path>` (output gallery + viewer), `/inputs` and `/inputs/view/<path>` (input gallery + viewer), `/workflows[/:id]`. Each gallery is a layout route whose children render nothing, so the grid stays mounted while the viewer URL changes. The open image is derived from the URL in `useGalleryWorkspaceController`; URL helpers live in `src/client/utils/libraryRoutes.ts`.
 Component modules live in `src/client/components`, with shared hooks/utilities in `src/client/hooks`, `src/client/utils`, and `src/client/lib`.
 
 Key UI features:
-- App navigation with Gallery and Workflows tabs.
+- App navigation with Gallery, Inputs and Workflows tabs.
+- Each image has a dedicated viewer URL; back closes the viewer, prev/next replace the history entry.
 - Top toolbar with icon buttons and a single active tool popover.
 - Multi-select supports shift-click range selection and includes both selected-only auto-tag and current-view auto-tag actions.
 - Auto-tag Step 1 includes a configurable max-words-per-tag parser limit (space-delimited word counting) to ignore long, poorly formatted prompt fragments.
@@ -162,6 +165,7 @@ If a request is purely informational and makes no changes, do not commit.
 - Continue backend modularization by extracting remaining `src/server/index.js` bootstrap/wiring concerns into dedicated modules (in progress).
 
 ## Recent Changes
+- Added dedicated viewer URLs and an Inputs tab (v0.10.0): images open at `/view/<path>` (output) and `/inputs/view/<path>` (input); selection in `useGalleryWorkspaceController` now comes from the URL (opening pushes a history entry, prev/next replace it, close goes back or replaces with the grid, linked images outside the filters or the cached list are still shown via `GET /api/images/:path`). Added the Inputs tab backed by a second `createImageService` instance over `COMFY_INPUT_DIR` with `@input/`-prefixed ids, `/input-images` file/thumbnail routes and `?source=input` on list/sync. `ImageModal` gained `closeOnLoadWorkflow` (the gallery passes false so "Load workflow" isn't undone by a history-back close). File/thumbnail URLs now encode each path segment. Docker compose/Dockerfile, `.env.example`, Nix module (`inputDir`) and README updated. No dependency or lockfile changes, so `flake.nix` `npmDepsHash` is unchanged.
 - Added keyboard-navigable gallery cursor (v0.9.35): arrow keys and vim keys (H/J/K/L) move a white ring outline through the gallery grid when no modal is open; Enter or Space opens the detail view. Desktop-only (`pointer: fine`). Implemented in `useGalleryWorkspaceController` (focusedId state + keyboard effect), `Gallery` (scroll-into-view + visibleCount bump), `ImageCard` (focused ring + data-image-id attribute), and `GalleryWorkspace` (prop threading).
 - Reordered keyboard shortcuts overlay in `ImageModal` to action-first layout (v0.9.34): label appears before keys (e.g. "navigate  ← → / H L") and the block is left-aligned for a more compact footprint.
 - Fixed Shift+arrow/HJKL pan direction in `ImageModal` (v0.9.33): pressing a direction key now moves the image in that direction (drag convention) rather than the inverse scroll convention.

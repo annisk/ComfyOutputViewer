@@ -21,8 +21,20 @@ export function createImageService({
   // 0 or less rescans on every request (used by tests).
   listCacheMs = 10000,
   thumbConcurrency = 4,
-  statConcurrency = 32
+  statConcurrency = 32,
+  // A service can index a second folder (ComfyUI's input folder) next to the
+  // output folder. Its items get ids with this prefix, so favorites, tags and
+  // removals stored by id never collide with output paths.
+  idPrefix = '',
+  // URL prefix the folder's files (and `/.thumbs/`) are served under.
+  urlBase = '/images',
+  // Only the output folder has data from older versions to migrate/clean up.
+  legacyMigration = true
 }) {
+  const toId = (relPath) => `${idPrefix}${relPath}`;
+  // Encodes each path segment, so names with `#`, `?` or `%` still form valid URLs.
+  const encodePath = (relPath) => relPath.split('/').map(encodeURIComponent).join('/');
+  const fileUrl = (relPath) => `${urlBase}/${encodePath(relPath)}`;
   let sharpModule;
 
   async function ensureDir(dirPath) {
@@ -262,17 +274,18 @@ export function createImageService({
     const images = [];
     for (const file of files) {
       const relPath = file.relPath;
-      if (isRemovedPath(removed, relPath, file)) continue;
+      const id = toId(relPath);
+      if (isRemovedPath(removed, id, file)) continue;
       images.push({
-        id: relPath,
+        id,
         name: file.name,
         mediaType: file.mediaType,
-        url: `/images/${encodeURI(relPath)}`,
+        url: fileUrl(relPath),
         thumbUrl: getThumbUrl(relPath),
-        favorite: metadata.favorites.has(relPath),
-        hidden: metadata.hidden.has(relPath),
-        rating: metadata.ratings.get(relPath) ?? 0,
-        tags: metadata.tagsByPath.get(relPath) || [],
+        favorite: metadata.favorites.has(id),
+        hidden: metadata.hidden.has(id),
+        rating: metadata.ratings.get(id) ?? 0,
+        tags: metadata.tagsByPath.get(id) || [],
         createdMs: file.createdMs,
         mtimeMs: file.mtimeMs,
         size: file.size
@@ -285,25 +298,26 @@ export function createImageService({
   // gets a URL unless sharp turned out to be unavailable.
   function getThumbUrl(relPath) {
     if (sharpModule === null) return undefined;
-    return `/images/.thumbs/${encodeURI(`${relPath}.jpg`)}`;
+    return `${urlBase}/.thumbs/${encodePath(`${relPath}.jpg`)}`;
   }
 
   async function buildImageItem(relPath, metadata) {
     const fullPath = resolveImagePath(relPath);
     if (!existsSync(fullPath) || hasSiblingVideo(fullPath)) return null;
     const stats = await fs.stat(fullPath);
-    if (isRemovedPath(loadRemovedPaths(), relPath, stats)) return null;
+    const id = toId(relPath);
+    if (isRemovedPath(loadRemovedPaths(), id, stats)) return null;
     const createdMs = createdMsOf(stats);
     return {
-      id: relPath,
+      id,
       name: path.basename(relPath),
       mediaType: getMediaType(relPath),
-      url: `/images/${encodeURI(relPath)}`,
+      url: fileUrl(relPath),
       thumbUrl: getThumbUrl(relPath),
-      favorite: metadata.favorites.has(relPath),
-      hidden: metadata.hidden.has(relPath),
-      rating: metadata.ratings.get(relPath) ?? 0,
-      tags: metadata.tagsByPath.get(relPath) || [],
+      favorite: metadata.favorites.has(id),
+      hidden: metadata.hidden.has(id),
+      rating: metadata.ratings.get(id) ?? 0,
+      tags: metadata.tagsByPath.get(id) || [],
       createdMs,
       mtimeMs: stats.mtimeMs,
       size: stats.size
@@ -384,20 +398,24 @@ export function createImageService({
       hash = await hashFile(sourcePath);
     }
     await removeFileIfExists(thumbPath);
-    // Copy left behind by older versions that mirrored the source into the data dir.
-    await removeFileIfExists(resolveDataPath(relPath));
-    statements.upsertRemovedPath?.run?.(relPath, hash, stats?.size ?? null, stats?.mtimeMs ?? null, Date.now());
+    if (legacyMigration) {
+      // Copy left behind by older versions that mirrored the source into the data dir.
+      await removeFileIfExists(resolveDataPath(relPath));
+    }
+    const id = toId(relPath);
+    statements.upsertRemovedPath?.run?.(id, hash, stats?.size ?? null, stats?.mtimeMs ?? null, Date.now());
     if (hash) {
       addHashToBlacklist(hash);
     }
-    statements.deleteTagsByPath.run(relPath);
-    statements.deleteMeta.run(relPath);
+    statements.deleteTagsByPath.run(id);
+    statements.deleteMeta.run(id);
     return { ok: true, deleted: true, blacklisted: Boolean(hash) };
   }
 
   // Older versions deleted the mirrored copy and blacklisted its hash. Those
   // originals still exist in the source folder, so hide them once on upgrade.
   async function migrateLegacyBlacklist() {
+    if (!legacyMigration) return;
     const stateKey = 'legacy_blacklist_migrated';
     if (!statements.selectAppState || !statements.upsertAppState) return;
     if (statements.selectAppState.get(stateKey)) return;
@@ -449,7 +467,7 @@ export function createImageService({
     await forEachSourceImage(sourceDir, '', async (filePath, relPath) => {
       result.scanned += 1;
       const stats = await fs.stat(filePath);
-      if (isRemovedPath(removed, relPath, stats)) return;
+      if (isRemovedPath(removed, toId(relPath), stats)) return;
       try {
         await ensureThumbnail(filePath, relPath, stats, result);
       } catch (err) {

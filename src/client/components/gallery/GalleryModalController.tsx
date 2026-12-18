@@ -7,6 +7,8 @@ import type { ImageItem, ModalTool, SlideshowSettings } from '../../types';
 export type GalleryModalControllerProps = {
   selectedImage: ImageItem | null;
   selectedIndex: number;
+  // Images the viewer steps through; defaults to filteredImages.length.
+  selectedTotal?: number;
   filteredImages: ImageItem[];
   dataImages: ImageItem[];
   selectedIdSet: Set<string>;
@@ -37,6 +39,7 @@ export type GalleryModalControllerProps = {
 export default function GalleryModalController({
   selectedImage,
   selectedIndex,
+  selectedTotal,
   filteredImages,
   dataImages,
   selectedIdSet,
@@ -69,7 +72,7 @@ export default function GalleryModalController({
         <ImageModal
           image={selectedImage}
           index={selectedIndex}
-          total={filteredImages.length}
+          total={selectedTotal ?? filteredImages.length}
           modalTool={modalTool}
           availableTags={availableTags}
           onUpdateTags={(tags) => onUpdateTags(selectedImage.id, tags)}
@@ -83,6 +86,7 @@ export default function GalleryModalController({
           onClose={onCloseImage}
           onPrev={onPrevImage}
           onNext={onNextImage}
+          closeOnLoadWorkflow={false}
         />
       )}
 

@@ -45,6 +45,12 @@ in
       description = "Source directory that ComfyUI writes to.";
     };
 
+    inputDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "ComfyUI input directory shown in the Inputs tab (null: the `input` folder next to outputDir).";
+    };
+
     dataDir = lib.mkOption {
       type = lib.types.str;
       default = "/var/lib/comfy-output-viewer";
@@ -112,6 +118,9 @@ in
           DATA_DIR = cfg.dataDir;
           THUMB_MAX = toString cfg.thumbMax;
           THUMB_QUALITY = toString cfg.thumbQuality;
+        }
+        // lib.optionalAttrs (cfg.inputDir != null) {
+          COMFY_INPUT_DIR = cfg.inputDir;
         }
         // lib.optionalAttrs (cfg.syncIntervalMs != null) {
           SYNC_INTERVAL_MS = toString cfg.syncIntervalMs;

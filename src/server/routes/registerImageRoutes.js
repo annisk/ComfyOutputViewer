@@ -35,41 +35,65 @@ export function registerImageRoutes(app, deps) {
     resolveImageExtension,
     readImageMetadataForPath,
     readEmbeddedWorkflowForPath,
-    saveWorkflowToComfy
+    saveWorkflowToComfy,
+    // Optional second folder (ComfyUI's input folder): { dir, listImages,
+    // syncSourceToData, getThumbnail }. Its files are served at /input-images
+    // and listed with `?source=input`.
+    inputLibrary = null
   } = deps;
+
+const outputLibrary = { dir: SOURCE_DIR, listImages, syncSourceToData, getThumbnail };
+
+// `?source=input` picks the input folder; anything else is the output folder.
+function libraryForRequest(req) {
+  if (req.query?.source !== 'input') return outputLibrary;
+  return inputLibrary;
+}
+
 // Thumbnails live in the writable data dir and are built on first request;
 // images are served read-only from the source folder.
-app.get('/images/.thumbs/*', async (req, res) => {
-  const thumbRel = req.params[0] || '';
-  if (!thumbRel.endsWith('.jpg')) {
-    return res.status(404).end();
-  }
-  try {
-    const thumbPath = await getThumbnail(thumbRel.slice(0, -'.jpg'.length));
-    if (!thumbPath) {
+function serveThumbnail(library) {
+  return async (req, res) => {
+    const thumbRel = req.params[0] || '';
+    if (!thumbRel.endsWith('.jpg')) {
       return res.status(404).end();
     }
-    res.sendFile(thumbPath, { headers: { 'Cache-Control': 'no-cache' } });
-  } catch (err) {
-    if (err && err.code === 'ENOENT') {
-      return res.status(404).end();
+    try {
+      const thumbPath = await library.getThumbnail(thumbRel.slice(0, -'.jpg'.length));
+      if (!thumbPath) {
+        return res.status(404).end();
+      }
+      res.sendFile(thumbPath, { headers: { 'Cache-Control': 'no-cache' } });
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        return res.status(404).end();
+      }
+      if (err instanceof Error && err.message === 'Invalid path') {
+        return res.status(400).end();
+      }
+      console.warn(`Thumbnail failed for ${thumbRel}:`, err instanceof Error ? err.message : err);
+      res.status(500).end();
     }
-    if (err instanceof Error && err.message === 'Invalid path') {
-      return res.status(400).end();
-    }
-    console.warn(`Thumbnail failed for ${thumbRel}:`, err instanceof Error ? err.message : err);
-    res.status(500).end();
-  }
-});
+  };
+}
+app.get('/images/.thumbs/*', serveThumbnail(outputLibrary));
 app.use('/images', express.static(SOURCE_DIR));
+if (inputLibrary) {
+  app.get('/input-images/.thumbs/*', serveThumbnail(inputLibrary));
+  app.use('/input-images', express.static(inputLibrary.dir));
+}
 
-app.get('/api/images', async (_req, res) => {
+app.get('/api/images', async (req, res) => {
   try {
+    const library = libraryForRequest(req);
+    if (!library) {
+      return res.status(404).send('Input folder is not configured');
+    }
     const metadata = loadMetadata();
-    const { images } = await listImages(SOURCE_DIR, metadata);
+    const { images } = await library.listImages(library.dir, metadata);
     res.json({
       images,
-      sourceDir: SOURCE_DIR,
+      sourceDir: library.dir,
       dataDir: DATA_DIR
     });
   } catch (err) {
@@ -243,9 +267,13 @@ app.post('/api/prompts/bulk', async (req, res) => {
   }
 });
 
-app.post('/api/sync', async (_req, res) => {
+app.post('/api/sync', async (req, res) => {
   try {
-    const result = await syncSourceToData();
+    const library = libraryForRequest(req);
+    if (!library) {
+      return res.status(404).send('Input folder is not configured');
+    }
+    const result = await library.syncSourceToData();
     res.json(result);
   } catch (err) {
     res.status(500).send(err instanceof Error ? err.message : 'Failed to sync');

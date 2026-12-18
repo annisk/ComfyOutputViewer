@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Outlet, NavLink, Link } from 'react-router-dom';
+import { Outlet, NavLink, Link, useLocation } from 'react-router-dom';
 import { Moon, Sun, Monitor, Palette } from 'lucide-react';
 import { Button } from './components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
@@ -9,6 +9,7 @@ import type { ThemeMode } from './types';
 import { useElementSize } from './hooks/useElementSize';
 import { useLocalStorageState } from './hooks/useLocalStorageState';
 import { enumSerializer, stringSerializer } from './utils/storage';
+import { isLibraryPath } from './utils/libraryRoutes';
 
 const themeSerializer = enumSerializer<ThemeMode>('system', ['system', 'light', 'dark']);
 const accentSerializer = stringSerializer('#f97316');
@@ -43,6 +44,9 @@ export default function App() {
   );
   const [goHomeSignal, setGoHomeSignal] = useState(0);
   const { ref: navRef, height: navHeight } = useElementSize<HTMLElement>();
+  const { pathname } = useLocation();
+  const galleryActive = isLibraryPath('output', pathname);
+  const inputsActive = isLibraryPath('input', pathname);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -113,11 +117,14 @@ export default function App() {
 
         <div className="flex items-center gap-1">
           <NavLink to="/" end>
-            {({ isActive }) => (
-              <Button variant={isActive ? 'secondary' : 'ghost'} size="sm" className={isActive ? 'text-primary' : ''}>
-                Gallery
-              </Button>
-            )}
+            <Button variant={galleryActive ? 'secondary' : 'ghost'} size="sm" className={galleryActive ? 'text-primary' : ''}>
+              Gallery
+            </Button>
+          </NavLink>
+          <NavLink to="/inputs">
+            <Button variant={inputsActive ? 'secondary' : 'ghost'} size="sm" className={inputsActive ? 'text-primary' : ''}>
+              Inputs
+            </Button>
           </NavLink>
           <NavLink to="/workflows">
             {({ isActive }) => (

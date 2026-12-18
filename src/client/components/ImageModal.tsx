@@ -15,6 +15,7 @@ import ImagePromptOverlay from './image-modal/ImagePromptOverlay';
 import { useImagePromptData } from './image-modal/useImagePromptData';
 import { useImageMetadata } from './image-modal/useImageMetadata';
 import { sendWorkflowToComfy, useComfyUiUrl } from '../utils/comfyUi';
+import { imageRelativePath } from '../utils/libraryRoutes';
 
 const DEFAULT_MIN_SCALE = 0.1;
 const FIT_WIDTH_RATIO = 0.96;
@@ -39,6 +40,9 @@ type ImageModalProps = {
   onClose: () => void;
   onPrev: () => void;
   onNext: () => void;
+  // Close the viewer after "Load workflow" navigates away. The gallery passes
+  // false: leaving the page already closes it, and its close goes back in history.
+  closeOnLoadWorkflow?: boolean;
 };
 
 export default function ImageModal({
@@ -57,7 +61,8 @@ export default function ImageModal({
   onDelete,
   onClose,
   onPrev,
-  onNext
+  onNext,
+  closeOnLoadWorkflow = true
 }: ImageModalProps) {
   const navigate = useNavigate();
   const [tagInput, setTagInput] = useState('');
@@ -73,7 +78,8 @@ export default function ImageModal({
     modalTool
   });
   const { metadata, metadataLoading, metadataError } = useImageMetadata(image.id, modalTool === 'prompt');
-  const imageFolder = image.id.includes('/') ? image.id.slice(0, image.id.lastIndexOf('/')) : '';
+  const imagePath = imageRelativePath(image.id);
+  const imageFolder = imagePath.includes('/') ? imagePath.slice(0, imagePath.lastIndexOf('/')) : '';
   const comfyUiUrl = useComfyUiUrl();
   const [comfyStatus, setComfyStatus] = useState<null | { kind: 'saving' | 'done' | 'error'; text: string }>(null);
   const comfySavingRef = useRef(false);
@@ -163,7 +169,7 @@ export default function ImageModal({
     navigate(`/workflows/${promptWorkflowId}`, {
       state: { prefill: prefillPayload }
     });
-    onClose();
+    if (closeOnLoadWorkflow) onClose();
   };
 
   const handleDelete = () => onDelete();
@@ -625,7 +631,7 @@ export default function ImageModal({
               </button>
               <div
                 className="min-w-0 flex-1 truncate px-1 text-sm"
-                title={image.id}
+                title={imagePath}
                 data-testid="image-modal-name"
               >
                 {imageFolder && <span className="text-muted-foreground">{imageFolder}/</span>}

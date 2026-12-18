@@ -25,6 +25,7 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:8009',
       '/images': 'http://localhost:8009',
+      '/input-images': 'http://localhost:8009',
       '/mcp': 'http://localhost:8009'
     }
   },
